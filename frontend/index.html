@@ -10,7 +10,8 @@
   <p>Mood: <b id="mood">...</b></p>
   <form id="form">
     <input id="task" placeholder="Missed task" required style="width:100%; padding:6px;" />
-    <input id="reason" placeholder="Your reason" required style="width:100%; padding:6px; margin-top:6px;" />
+    <textarea id="reason" placeholder="Your reason (type or speak)" required rows="2" style="width:100%; padding:6px; margin-top:6px;"></textarea>
+    <button type="button" id="mic" style="margin-top:8px; padding:6px 14px;">🎤 Speak (5s)</button>
     <button type="submit" style="margin-top:8px; padding:6px 14px;">Send</button>
   </form>
   <p id="response" style="margin-top:16px; white-space:pre-wrap;"></p>

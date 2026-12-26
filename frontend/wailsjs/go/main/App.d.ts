@@ -4,4 +4,6 @@ import {main} from '../models';
 
 export function GetMood():Promise<string>;
 
+export function RecordAndTranscribe(arg1:number):Promise<string>;
+
 export function SubmitReason(arg1:string,arg2:string,arg3:string):Promise<main.ReasonResult>;

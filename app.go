@@ -14,6 +14,7 @@ import (
 	"capri-test/internal/llm"
 	"capri-test/internal/memory"
 	"capri-test/internal/persona"
+	"capri-test/internal/stt"
 )
 
 const defaultModel = "openai/gpt-oss-20b"
@@ -24,7 +25,10 @@ type App struct {
 	mu    sync.Mutex
 	db    *sql.DB
 	judge *llm.Client
+	mic   *stt.Client
 	mood  persona.State
+
+	recMu sync.Mutex // hanya satu rekaman dalam satu waktu
 }
 
 // ReasonResult adalah hasil yang dikirim kembali ke UI.
@@ -58,21 +62,45 @@ func (a *App) startup(ctx context.Context) {
 		return
 	}
 
+	apiKey := os.Getenv("GROQ_API_KEY")
+
 	model := os.Getenv("CAPRI_MODEL")
 	if model == "" {
 		model = defaultModel
 	}
-	client, err := llm.NewClient(os.Getenv("GROQ_API_KEY"), model)
+	client, err := llm.NewClient(apiKey, model)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "capri: llm:", err)
 		db.Close()
 		return
 	}
 
+	// Mikrofon opsional: kalau gagal, teks tetap bisa dipakai.
+	mic, err := stt.NewClient(apiKey)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "capri: stt:", err)
+		mic = nil
+	}
+
+	// Muat mood dan streak terakhir. Kalau belum ada, mulai dari netral.
+	state := persona.New(time.Now())
+	row, ok, err := memory.LoadState(db)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "capri: muat state:", err)
+	} else if ok {
+		state = persona.State{
+			Mood:       persona.Mood(row.Mood),
+			Streak:     row.Streak,
+			Missed:     row.Missed,
+			LastChange: row.LastChange,
+		}
+	}
+
 	a.mu.Lock()
 	a.db = db
 	a.judge = client
-	a.mood = persona.New(time.Now())
+	a.mic = mic
+	a.mood = state
 	a.mu.Unlock()
 }
 
@@ -89,6 +117,43 @@ func (a *App) GetMood() string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return string(a.mood.Mood)
+}
+
+// RecordAndTranscribe merekam dari mikrofon selama seconds detik lalu
+// mengembalikan teksnya. Teks ini hanya mengisi kotak alasan; user tetap menekan Send.
+func (a *App) RecordAndTranscribe(seconds int) (string, error) {
+	maxSeconds := int(stt.MaxDuration / time.Second)
+	if seconds <= 0 || seconds > maxSeconds {
+		return "", fmt.Errorf("durasi harus 1 sampai %d detik", maxSeconds)
+	}
+
+	// Tolak rekaman kedua selagi yang pertama masih berjalan.
+	if !a.recMu.TryLock() {
+		return "", errors.New("masih merekam, tunggu sebentar")
+	}
+	defer a.recMu.Unlock()
+
+	a.mu.Lock()
+	mic := a.mic
+	a.mu.Unlock()
+	if mic == nil {
+		return "", errors.New("mikrofon belum siap: cek GROQ_API_KEY dan log startup")
+	}
+
+	ctx, cancel := context.WithTimeout(a.ctx, time.Duration(seconds)*time.Second+30*time.Second)
+	defer cancel()
+
+	path := filepath.Join(os.TempDir(), fmt.Sprintf("capri-%d.wav", time.Now().UnixNano()))
+	defer os.Remove(path)
+
+	if err := mic.Record(ctx, time.Duration(seconds)*time.Second, path); err != nil {
+		return "", err
+	}
+	text, err := mic.Transcribe(ctx, path)
+	if err != nil {
+		return "", err
+	}
+	return text, nil
 }
 
 // SubmitReason menilai alasan user untuk satu tugas yang terlewat.
@@ -139,6 +204,15 @@ func (a *App) SubmitReason(task, reason, lang string) (ReasonResult, error) {
 		At:         now,
 	}); err != nil {
 		fmt.Fprintln(os.Stderr, "capri: catat:", err)
+	}
+
+	if err := memory.SaveState(a.db, memory.PersonaRow{
+		Mood:       string(a.mood.Mood),
+		Streak:     a.mood.Streak,
+		Missed:     a.mood.Missed,
+		LastChange: a.mood.LastChange,
+	}); err != nil {
+		fmt.Fprintln(os.Stderr, "capri: simpan state:", err)
 	}
 
 	return ReasonResult{

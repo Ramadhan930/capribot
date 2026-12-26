@@ -6,6 +6,10 @@ export function GetMood() {
   return window['go']['main']['App']['GetMood']();
 }
 
+export function RecordAndTranscribe(arg1) {
+  return window['go']['main']['App']['RecordAndTranscribe'](arg1);
+}
+
 export function SubmitReason(arg1, arg2, arg3) {
   return window['go']['main']['App']['SubmitReason'](arg1, arg2, arg3);
 }
