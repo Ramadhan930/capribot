@@ -17,11 +17,15 @@ import (
 	"capri-test/internal/stt"
 )
 
-const defaultModel = "openai/gpt-oss-20b"
+const (
+	defaultModel = "openai/gpt-oss-20b"
+	tickEvery    = time.Minute
+)
 
 // App adalah objek yang diekspos ke frontend lewat Wails.
 type App struct {
 	ctx   context.Context
+	stop  context.CancelFunc // menghentikan tickLoop saat shutdown
 	mu    sync.Mutex
 	db    *sql.DB
 	judge *llm.Client
@@ -102,13 +106,57 @@ func (a *App) startup(ctx context.Context) {
 	a.mic = mic
 	a.mood = state
 	a.mu.Unlock()
+
+	tickCtx, cancel := context.WithCancel(ctx)
+	a.stop = cancel
+	go a.tickLoop(tickCtx)
 }
 
 func (a *App) shutdown(ctx context.Context) {
+	// Hentikan ticker dulu supaya tidak menulis ke database yang sudah ditutup.
+	if a.stop != nil {
+		a.stop()
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.db != nil {
 		a.db.Close()
+	}
+}
+
+// tickLoop membangunkan persona berkala agar mood marah/kesal bisa pulih sendiri.
+func (a *App) tickLoop(ctx context.Context) {
+	t := time.NewTicker(tickEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-t.C:
+			a.applyTick(now)
+		}
+	}
+}
+
+// applyTick menerapkan Tick dan menyimpan hanya jika mood benar-benar berubah.
+func (a *App) applyTick(now time.Time) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.db == nil {
+		return
+	}
+	before := a.mood.Mood
+	a.mood = persona.Apply(a.mood, persona.Tick, now)
+	if a.mood.Mood == before {
+		return
+	}
+	if err := memory.SaveState(a.db, memory.PersonaRow{
+		Mood:       string(a.mood.Mood),
+		Streak:     a.mood.Streak,
+		Missed:     a.mood.Missed,
+		LastChange: a.mood.LastChange,
+	}); err != nil {
+		fmt.Fprintln(os.Stderr, "capri: simpan tick:", err)
 	}
 }
 
