@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Capri</title>
+</head>
+<body style="font-family: sans-serif; background:#1b2636; color:#eee; padding:20px;">
+  <h2>Capri</h2>
+  <p>Mood: <b id="mood">...</b></p>
+  <form id="form">
+    <input id="task" placeholder="Missed task" required style="width:100%; padding:6px;" />
+    <input id="reason" placeholder="Your reason" required style="width:100%; padding:6px; margin-top:6px;" />
+    <button type="submit" style="margin-top:8px; padding:6px 14px;">Send</button>
+  </form>
+  <p id="response" style="margin-top:16px; white-space:pre-wrap;"></p>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
