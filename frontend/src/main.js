@@ -44,6 +44,10 @@ EventsOn('checkin', (c) => {
   responseEl.textContent = c.message
 })
 
+EventsOn('auth_lost', (x) => {
+  responseEl.textContent = x.message
+})
+
 connectBtn.addEventListener('click', async () => {
   connectBtn.disabled = true
   connectBtn.textContent = 'Waiting for Google...'

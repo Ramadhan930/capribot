@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -25,6 +26,10 @@ const (
 
 // reminders dipakai dari pollLoop dan SubmitReason. Tracker sudah punya mutex sendiri.
 var reminders = calendar.NewTracker()
+
+// authLost bernilai true setelah UI diberi tahu bahwa akses Google dicabut.
+// Dipakai supaya notifikasi hanya dikirim sekali, bukan setiap poll.
+var authLost atomic.Bool
 
 // pollLoop memeriksa pengingat, batas waktu jawaban, dan check-in secara berkala.
 func (a *App) pollLoop(ctx context.Context) {
@@ -118,9 +123,19 @@ func (a *App) pollCalendar(ctx context.Context) {
 	now := time.Now()
 	events, err := calendar.FetchEvents(fetchCtx, svc, now, now.Add(pollLookahead))
 	if err != nil {
+		if calendar.IsRevoked(err) {
+			// Akses dicabut: beri tahu UI sekali, lalu tunggu login ulang.
+			if authLost.CompareAndSwap(false, true) {
+				runtime.EventsEmit(a.ctx, "auth_lost", map[string]string{
+					"message": "Google Calendar access was revoked. Click Connect Calendar to reconnect.",
+				})
+			}
+			return
+		}
 		fmt.Fprintln(os.Stderr, "capri: poll fetch:", err)
 		return
 	}
+	authLost.Store(false)
 
 	for _, e := range reminders.Due(events, now, calendar.DefaultLeadTime) {
 		runtime.EventsEmit(a.ctx, "reminder", map[string]string{
@@ -187,6 +202,9 @@ func (a *App) ConnectCalendar() (string, error) {
 	if err := calendar.Login(a.ctx, cfg, tokenPath); err != nil {
 		return "", err
 	}
+	// Login ulang berhasil, jadi notifikasi berikutnya boleh muncul lagi kalau terjadi.
+	authLost.Store(false)
+
 	svc, err := calendar.Service(a.ctx, cfg, tokenPath)
 	if err != nil {
 		return "", err
