@@ -10,21 +10,23 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"capri-test/internal/calendar"
+	"capri-test/internal/memory"
+	"capri-test/internal/persona"
 )
 
 const (
 	pollEvery     = 2 * time.Minute
 	pollLookahead = 24 * time.Hour
 	pollTimeout   = 30 * time.Second
+	answerTimeout = 10 * time.Minute
 )
 
-// reminders hanya diakses dari goroutine pollLoop, jadi tidak perlu mutex.
+// reminders dipakai dari pollLoop dan SubmitReason. Tracker sudah punya mutex sendiri.
 var reminders = calendar.NewTracker()
 
-// pollLoop memeriksa kalender berkala dan mengirim pengingat ke UI.
-// Kalau akun belum terhubung, putaran itu dilewati tanpa error.
+// pollLoop memeriksa pengingat dan batas waktu jawaban secara berkala.
 func (a *App) pollLoop(ctx context.Context) {
-	a.pollCalendar(ctx)
+	a.checkReminders(ctx)
 	t := time.NewTicker(pollEvery)
 	defer t.Stop()
 	for {
@@ -32,8 +34,50 @@ func (a *App) pollLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			a.pollCalendar(ctx)
+			a.checkReminders(ctx)
 		}
+	}
+}
+
+func (a *App) checkReminders(ctx context.Context) {
+	a.expireQuestions(time.Now())
+	a.pollCalendar(ctx)
+}
+
+// expireQuestions mencatat pengabaian sebagai missed untuk pertanyaan yang lewat batas waktu.
+func (a *App) expireQuestions(now time.Time) {
+	a.mu.Lock()
+	expired := reminders.Expire(now, answerTimeout)
+	if a.db != nil && len(expired) > 0 {
+		for _, e := range expired {
+			a.mood = persona.Apply(a.mood, persona.Missed, now)
+			if err := memory.LogMissedTask(a.db, memory.MissedTask{
+				Title:      e.Title,
+				Reason:     "(no answer)",
+				Valid:      false,
+				ReasonType: "invalid",
+				Response:   "No answer within the time limit.",
+				At:         e.Start,
+			}); err != nil {
+				fmt.Fprintln(os.Stderr, "capri: catat expired:", err)
+			}
+		}
+		if err := memory.SaveState(a.db, memory.PersonaRow{
+			Mood:       string(a.mood.Mood),
+			Streak:     a.mood.Streak,
+			Missed:     a.mood.Missed,
+			LastChange: a.mood.LastChange,
+		}); err != nil {
+			fmt.Fprintln(os.Stderr, "capri: simpan expired:", err)
+		}
+	}
+	a.mu.Unlock()
+
+	for _, e := range expired {
+		runtime.EventsEmit(a.ctx, "expired", map[string]string{
+			"key":   calendar.Key(e),
+			"title": e.Title,
+		})
 	}
 }
 
@@ -71,6 +115,14 @@ func (a *App) pollCalendar(ctx context.Context) {
 
 	for _, e := range reminders.Due(events, now, calendar.DefaultLeadTime) {
 		runtime.EventsEmit(a.ctx, "reminder", map[string]string{
+			"title": e.Title,
+			"start": e.Start.Format("15:04"),
+		})
+	}
+
+	for _, e := range reminders.Missed(now) {
+		runtime.EventsEmit(a.ctx, "missed", map[string]string{
+			"key":   calendar.Key(e),
 			"title": e.Title,
 			"start": e.Start.Format("15:04"),
 		})

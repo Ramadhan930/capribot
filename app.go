@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"capri-test/internal/calendar"
 	"capri-test/internal/llm"
 	"capri-test/internal/memory"
 	"capri-test/internal/persona"
@@ -25,14 +26,14 @@ const (
 // App adalah objek yang diekspos ke frontend lewat Wails.
 type App struct {
 	ctx   context.Context
-	stop  context.CancelFunc // menghentikan tickLoop saat shutdown
+	stop  context.CancelFunc
 	mu    sync.Mutex
 	db    *sql.DB
 	judge *llm.Client
 	mic   *stt.Client
 	mood  persona.State
 
-	recMu sync.Mutex // hanya satu rekaman dalam satu waktu
+	recMu sync.Mutex
 }
 
 // ReasonResult adalah hasil yang dikirim kembali ke UI.
@@ -79,14 +80,12 @@ func (a *App) startup(ctx context.Context) {
 		return
 	}
 
-	// Mikrofon opsional: kalau gagal, teks tetap bisa dipakai.
 	mic, err := stt.NewClient(apiKey)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "capri: stt:", err)
 		mic = nil
 	}
 
-	// Muat mood dan streak terakhir. Kalau belum ada, mulai dari netral.
 	state := persona.New(time.Now())
 	row, ok, err := memory.LoadState(db)
 	if err != nil {
@@ -107,13 +106,13 @@ func (a *App) startup(ctx context.Context) {
 	a.mood = state
 	a.mu.Unlock()
 
-	ctx, cancel := context.WithCancel(ctx)
+	tickCtx, cancel := context.WithCancel(ctx)
 	a.stop = cancel
-	go a.tickLoop(ctx)
+	go a.tickLoop(tickCtx)
+	go a.pollLoop(ctx)
 }
 
 func (a *App) shutdown(ctx context.Context) {
-	// Hentikan ticker dulu supaya tidak menulis ke database yang sudah ditutup.
 	if a.stop != nil {
 		a.stop()
 	}
@@ -138,7 +137,6 @@ func (a *App) tickLoop(ctx context.Context) {
 	}
 }
 
-// applyTick menerapkan Tick dan menyimpan hanya jika mood benar-benar berubah.
 func (a *App) applyTick(now time.Time) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -167,15 +165,13 @@ func (a *App) GetMood() string {
 	return string(a.mood.Mood)
 }
 
-// RecordAndTranscribe merekam dari mikrofon selama seconds detik lalu
-// mengembalikan teksnya. Teks ini hanya mengisi kotak alasan; user tetap menekan Send.
+// RecordAndTranscribe merekam dari mikrofon selama seconds detik lalu mengembalikan teksnya.
 func (a *App) RecordAndTranscribe(seconds int) (string, error) {
 	maxSeconds := int(stt.MaxDuration / time.Second)
 	if seconds <= 0 || seconds > maxSeconds {
 		return "", fmt.Errorf("durasi harus 1 sampai %d detik", maxSeconds)
 	}
 
-	// Tolak rekaman kedua selagi yang pertama masih berjalan.
 	if !a.recMu.TryLock() {
 		return "", errors.New("masih merekam, tunggu sebentar")
 	}
@@ -197,16 +193,12 @@ func (a *App) RecordAndTranscribe(seconds int) (string, error) {
 	if err := mic.Record(ctx, time.Duration(seconds)*time.Second, path); err != nil {
 		return "", err
 	}
-	text, err := mic.Transcribe(ctx, path)
-	if err != nil {
-		return "", err
-	}
-	return text, nil
+	return mic.Transcribe(ctx, path)
 }
 
-// SubmitReason menilai alasan user untuk satu tugas yang terlewat.
-// lang: "id" atau "en".
-func (a *App) SubmitReason(task, reason, lang string) (ReasonResult, error) {
+// SubmitReason menilai alasan user. eventKey berisi kunci pertanyaan dari pengingat,
+// atau kosong jika user mengetik tugas sendiri.
+func (a *App) SubmitReason(eventKey, task, reason, lang string) (ReasonResult, error) {
 	task = strings.TrimSpace(task)
 	reason = strings.TrimSpace(reason)
 	if task == "" || reason == "" {
@@ -220,6 +212,15 @@ func (a *App) SubmitReason(task, reason, lang string) (ReasonResult, error) {
 	defer a.mu.Unlock()
 	if a.db == nil || a.judge == nil {
 		return ReasonResult{}, errors.New("layanan belum siap: cek GROQ_API_KEY dan log startup")
+	}
+
+	// Status dicek di dalam kunci supaya tidak balapan dengan expireQuestions.
+	state := calendar.StatusUnknown
+	if eventKey != "" {
+		state = reminders.Status(eventKey)
+		if state == calendar.StatusAnswered {
+			return ReasonResult{}, errors.New("pertanyaan ini sudah dijawab")
+		}
 	}
 
 	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
@@ -241,7 +242,14 @@ func (a *App) SubmitReason(task, reason, lang string) (ReasonResult, error) {
 	if verdict.Valid {
 		ev = persona.Excused
 	}
-	a.mood = persona.Apply(a.mood, ev, now)
+	// Kalau sudah expired, missed sudah dihitung. Alasan terlambat yang tidak valid
+	// tidak menghukum dua kali, tapi alasan yang valid tetap memperbaiki mood.
+	if !(state == calendar.StatusExpired && !verdict.Valid) {
+		a.mood = persona.Apply(a.mood, ev, now)
+	}
+	if state == calendar.StatusPending || state == calendar.StatusExpired {
+		reminders.MarkAnswered(eventKey)
+	}
 
 	if err := memory.LogMissedTask(a.db, memory.MissedTask{
 		Title:      task,

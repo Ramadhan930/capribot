@@ -11,11 +11,30 @@ const responseEl = document.getElementById('response')
 const moodEl = document.getElementById('mood')
 const micBtn = document.getElementById('mic')
 
-GetMood().then((m) => (moodEl.textContent = m))
+// Kunci pertanyaan dari pengingat yang belum dijawab. Kosong kalau user mengetik sendiri.
+let pendingKey = ''
 
-// Pengingat dari jadwal kalender, dikirim Go lewat polling berkala.
+function refreshMood() {
+  GetMood().then((m) => (moodEl.textContent = m))
+}
+refreshMood()
+
 EventsOn('reminder', (r) => {
   responseEl.textContent = `Heads up: "${r.title}" starts around ${r.start}.`
+})
+
+EventsOn('missed', (m) => {
+  pendingKey = m.key
+  taskEl.value = m.title
+  reasonEl.value = ''
+  responseEl.textContent = `You missed "${m.title}" (${m.start}). Why? You have 10 minutes to answer.`
+  reasonEl.focus()
+})
+
+EventsOn('expired', (x) => {
+  if (pendingKey === x.key) pendingKey = ''
+  responseEl.textContent = `No answer for "${x.title}". Recorded as missed.`
+  refreshMood()
 })
 
 micBtn.addEventListener('click', async () => {
@@ -36,9 +55,10 @@ form.addEventListener('submit', async (e) => {
   e.preventDefault()
   responseEl.textContent = 'Thinking...'
   try {
-    const r = await SubmitReason(taskEl.value, reasonEl.value, LANG)
+    const r = await SubmitReason(pendingKey, taskEl.value, reasonEl.value, LANG)
     responseEl.textContent = r.response
     moodEl.textContent = r.mood
+    pendingKey = ''
     reasonEl.value = ''
   } catch (err) {
     responseEl.textContent = 'Error: ' + err
