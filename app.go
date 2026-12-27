@@ -107,9 +107,9 @@ func (a *App) startup(ctx context.Context) {
 	a.mood = state
 	a.mu.Unlock()
 
-	tickCtx, cancel := context.WithCancel(ctx)
+	ctx, cancel := context.WithCancel(ctx)
 	a.stop = cancel
-	go a.tickLoop(tickCtx)
+	go a.tickLoop(ctx)
 }
 
 func (a *App) shutdown(ctx context.Context) {

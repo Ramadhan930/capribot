@@ -1,4 +1,5 @@
 import { SubmitReason, GetMood, RecordAndTranscribe } from '../wailsjs/go/main/App.js'
+import { EventsOn } from '../wailsjs/runtime/runtime.js'
 
 // Ganti ke 'id' kalau mau respons Bahasa Indonesia.
 const LANG = 'en'
@@ -12,6 +13,11 @@ const micBtn = document.getElementById('mic')
 
 GetMood().then((m) => (moodEl.textContent = m))
 
+// Pengingat dari jadwal kalender, dikirim Go lewat polling berkala.
+EventsOn('reminder', (r) => {
+  responseEl.textContent = `Heads up: "${r.title}" starts around ${r.start}.`
+})
+
 micBtn.addEventListener('click', async () => {
   micBtn.disabled = true
   micBtn.textContent = 'Listening...'
@@ -22,7 +28,7 @@ micBtn.addEventListener('click', async () => {
     responseEl.textContent = 'Error: ' + err
   } finally {
     micBtn.disabled = false
-    micBtn.textContent = '🎤 Speak (5s)'
+    micBtn.textContent = 'Speak (5s)'
   }
 })
 
