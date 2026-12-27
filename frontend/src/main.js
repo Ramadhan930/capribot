@@ -1,4 +1,4 @@
-import { SubmitReason, GetMood, RecordAndTranscribe } from '../wailsjs/go/main/App.js'
+import { SubmitReason, GetMood, RecordAndTranscribe, ConnectCalendar } from '../wailsjs/go/main/App.js'
 import { EventsOn } from '../wailsjs/runtime/runtime.js'
 
 // Ganti ke 'id' kalau mau respons Bahasa Indonesia.
@@ -10,6 +10,7 @@ const reasonEl = document.getElementById('reason')
 const responseEl = document.getElementById('response')
 const moodEl = document.getElementById('mood')
 const micBtn = document.getElementById('mic')
+const connectBtn = document.getElementById('connect')
 
 // Kunci pertanyaan dari pengingat yang belum dijawab. Kosong kalau user mengetik sendiri.
 let pendingKey = ''
@@ -35,6 +36,21 @@ EventsOn('expired', (x) => {
   if (pendingKey === x.key) pendingKey = ''
   responseEl.textContent = `No answer for "${x.title}". Recorded as missed.`
   refreshMood()
+})
+
+connectBtn.addEventListener('click', async () => {
+  connectBtn.disabled = true
+  connectBtn.textContent = 'Waiting for Google...'
+  responseEl.textContent = 'Open the URL printed in the WSL terminal in your Windows browser.'
+  try {
+    const msg = await ConnectCalendar()
+    responseEl.textContent = msg
+  } catch (err) {
+    responseEl.textContent = 'Error: ' + err
+  } finally {
+    connectBtn.disabled = false
+    connectBtn.textContent = 'Connect Calendar'
+  }
 })
 
 micBtn.addEventListener('click', async () => {
