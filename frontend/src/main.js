@@ -38,6 +38,12 @@ EventsOn('expired', (x) => {
   refreshMood()
 })
 
+EventsOn('checkin', (c) => {
+  // Jangan menimpa pertanyaan yang sedang menunggu jawabanmu.
+  if (pendingKey) return
+  responseEl.textContent = c.message
+})
+
 connectBtn.addEventListener('click', async () => {
   connectBtn.disabled = true
   connectBtn.textContent = 'Waiting for Google...'

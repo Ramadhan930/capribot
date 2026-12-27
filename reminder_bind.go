@@ -10,13 +10,15 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"capri-test/internal/calendar"
+	"capri-test/internal/checkin"
 	"capri-test/internal/memory"
 	"capri-test/internal/persona"
 )
 
 const (
+	startupDelay  = 5 * time.Second
 	pollEvery     = 2 * time.Minute
-	pollLookahead = 24 * time.Hour
+	pollLookahead = 48 * time.Hour
 	pollTimeout   = 30 * time.Second
 	answerTimeout = 10 * time.Minute
 )
@@ -24,8 +26,15 @@ const (
 // reminders dipakai dari pollLoop dan SubmitReason. Tracker sudah punya mutex sendiri.
 var reminders = calendar.NewTracker()
 
-// pollLoop memeriksa pengingat dan batas waktu jawaban secara berkala.
+// pollLoop memeriksa pengingat, batas waktu jawaban, dan check-in secara berkala.
 func (a *App) pollLoop(ctx context.Context) {
+	// Beri jeda supaya UI sempat memasang listener event sebelum poll pertama.
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(startupDelay):
+	}
+
 	a.checkReminders(ctx)
 	t := time.NewTicker(pollEvery)
 	defer t.Stop()
@@ -127,6 +136,38 @@ func (a *App) pollCalendar(ctx context.Context) {
 			"start": e.Start.Format("15:04"),
 		})
 	}
+
+	a.maybeCheckin(events, now)
+}
+
+// maybeCheckin mengirim check-in pagi atau malam, paling banyak sekali per slot per hari.
+func (a *App) maybeCheckin(events []calendar.Event, now time.Time) {
+	a.mu.Lock()
+	db := a.db
+	a.mu.Unlock()
+	if db == nil {
+		return
+	}
+
+	rows, err := memory.LoadCheckins(db)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "capri: muat checkin:", err)
+		return
+	}
+	done := make(map[checkin.Slot]string, len(rows))
+	for slot, day := range rows {
+		done[checkin.Slot(slot)] = day
+	}
+
+	slot, ok := checkin.Due(now, done)
+	if !ok {
+		return
+	}
+	msg := checkin.Message(slot, events, now)
+	if err := memory.MarkCheckin(db, string(slot), now.Format(checkin.DayLayout)); err != nil {
+		fmt.Fprintln(os.Stderr, "capri: catat checkin:", err)
+	}
+	runtime.EventsEmit(a.ctx, "checkin", map[string]string{"message": msg})
 }
 
 // ConnectCalendar menghubungkan Google Calendar. URL persetujuan dicetak di terminal,
@@ -155,5 +196,6 @@ func (a *App) ConnectCalendar() (string, error) {
 	if err != nil {
 		return "", err
 	}
+
 	return fmt.Sprintf("Terhubung. %d event dalam 24 jam ke depan.", len(events)), nil
 }
