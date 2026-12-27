@@ -24,6 +24,7 @@ const (
 )
 
 // App adalah objek yang diekspos ke frontend lewat Wails.
+// Aturan kunci: mu tidak boleh ditahan selama panggilan jaringan.
 type App struct {
 	ctx   context.Context
 	stop  context.CancelFunc
@@ -208,33 +209,45 @@ func (a *App) SubmitReason(eventKey, task, reason, lang string) (ReasonResult, e
 		return ReasonResult{}, errors.New("tugas maksimal 200 karakter dan alasan maksimal 500 karakter")
 	}
 
+	// Tahap 1: ambil snapshot di bawah kunci, lalu lepas kunci sebelum jaringan.
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	if a.db == nil || a.judge == nil {
+		a.mu.Unlock()
 		return ReasonResult{}, errors.New("layanan belum siap: cek GROQ_API_KEY dan log startup")
 	}
+	judge := a.judge
+	mood := string(a.mood.Mood)
+	a.mu.Unlock()
 
-	// Status dicek di dalam kunci supaya tidak balapan dengan expireQuestions.
-	state := calendar.StatusUnknown
-	if eventKey != "" {
-		state = reminders.Status(eventKey)
-		if state == calendar.StatusAnswered {
-			return ReasonResult{}, errors.New("pertanyaan ini sudah dijawab")
-		}
+	if eventKey != "" && reminders.Status(eventKey) == calendar.StatusAnswered {
+		return ReasonResult{}, errors.New("pertanyaan ini sudah dijawab")
 	}
 
 	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
 	defer cancel()
 
-	verdict, err := a.judge.Judge(ctx, llm.JudgeInput{
+	verdict, err := judge.Judge(ctx, llm.JudgeInput{
 		Task:   task,
 		Reason: reason,
-		Mood:   string(a.mood.Mood),
+		Mood:   mood,
 		Lang:   lang,
 	})
 	if err != nil {
 		// Kesalahan sistem tidak dihitung sebagai pelanggaran user.
 		return ReasonResult{}, fmt.Errorf("penilaian gagal: %w", err)
+	}
+
+	// Tahap 2: tulis hasil di bawah kunci, memakai status yang terbaru.
+	// Status bisa berubah selama menunggu Groq (misalnya sudah expired atau sudah dijawab).
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	state := calendar.StatusUnknown
+	if eventKey != "" {
+		state = reminders.Status(eventKey)
+	}
+	if state == calendar.StatusAnswered {
+		return ReasonResult{}, errors.New("pertanyaan ini sudah dijawab")
 	}
 
 	now := time.Now()
