@@ -18,16 +18,17 @@ const (
 type Event int
 
 const (
-	OnTime  Event = iota // user menyelesaikan tugas tepat waktu
-	Missed               // user melewatkan tugas tanpa alasan valid
-	Excused              // user melewatkan tugas dengan alasan valid
-	Tick                 // waktu berlalu, dipanggil berkala
+	OnTime   Event = iota // user menyelesaikan tugas tepat waktu
+	Missed                // user melewatkan tugas tanpa alasan valid
+	Excused               // user melewatkan tugas dengan alasan valid
+	Tick                  // waktu berlalu, dipanggil berkala
+	Apology               // user minta maaf: mood kembali ke netral, streak tidak berubah
 )
 
 // StreakTarget adalah jumlah selesai tepat waktu berturut-turut untuk mood senang.
 const StreakTarget = 5
 
-// RecoveryInterval adalah jeda sebelum mood marah/kesal turun satu tingkat.
+// RecoveryInterval adalah jeda sebelum mood yang tidak nyaman mereda satu tingkat.
 const RecoveryInterval = time.Hour
 
 // State menyimpan kondisi persona. Ukurannya kecil dan bisa disalin dengan aman.
@@ -76,12 +77,17 @@ func Apply(s State, ev Event, now time.Time) State {
 				s.Mood = Kesal
 			case Kesal:
 				s.Mood = Netral
+			case Peduli, Sarkas:
+				s.Mood = Netral
 			default:
 				return s
 			}
 			s.LastChange = now
 		}
 		return s
+
+	case Apology:
+		s.Mood = calmer(s.Mood)
 	}
 
 	s.LastChange = now
@@ -97,6 +103,17 @@ func stepUp(m Mood) Mood {
 		return Netral
 	case Netral, Peduli:
 		return Senang
+	default:
+		return m
+	}
+}
+
+// calmer menenangkan mood yang marah, kesal, atau sarkas ke netral.
+// Mood lain dibiarkan.
+func calmer(m Mood) Mood {
+	switch m {
+	case Marah, Kesal, Sarkas:
+		return Netral
 	default:
 		return m
 	}

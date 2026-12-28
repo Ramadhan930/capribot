@@ -127,7 +127,7 @@ func (c *Client) chatJSON(ctx context.Context, system, user string) (string, err
 			{Role: "user", Content: user},
 		},
 		Temperature: 0.4,
-		MaxTokens:   800,
+		MaxTokens:   1200,
 	}
 	reqBody.ResponseFormat.Type = "json_object"
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -24,16 +25,15 @@ const (
 	answerTimeout = 10 * time.Minute
 )
 
-// reminders dipakai dari pollLoop dan SubmitReason. Tracker sudah punya mutex sendiri.
 var reminders = calendar.NewTracker()
 
 // authLost bernilai true setelah UI diberi tahu bahwa akses Google dicabut.
-// Dipakai supaya notifikasi hanya dikirim sekali, bukan setiap poll.
 var authLost atomic.Bool
 
-// pollLoop memeriksa pengingat, batas waktu jawaban, dan check-in secara berkala.
+var errNotConnected = errors.New("google calendar belum terhubung")
+
+// pollLoop memeriksa pengingat, batas waktu jawaban, dan pengingat ulang secara berkala.
 func (a *App) pollLoop(ctx context.Context) {
-	// Beri jeda supaya UI sempat memasang listener event sebelum poll pertama.
 	select {
 	case <-ctx.Done():
 		return
@@ -54,8 +54,10 @@ func (a *App) pollLoop(ctx context.Context) {
 }
 
 func (a *App) checkReminders(ctx context.Context) {
-	a.expireQuestions(time.Now())
+	now := time.Now()
+	a.expireQuestions(now)
 	a.pollCalendar(ctx)
+	a.nagDue(now)
 }
 
 // expireQuestions mencatat pengabaian sebagai missed untuk pertanyaan yang lewat batas waktu.
@@ -88,6 +90,8 @@ func (a *App) expireQuestions(now time.Time) {
 	a.mu.Unlock()
 
 	for _, e := range expired {
+		pending.clearKey(calendar.Key(e))
+		nags.remove(calendar.Key(e))
 		runtime.EventsEmit(a.ctx, "expired", map[string]string{
 			"key":   calendar.Key(e),
 			"title": e.Title,
@@ -96,63 +100,96 @@ func (a *App) expireQuestions(now time.Time) {
 }
 
 func (a *App) pollCalendar(ctx context.Context) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return
-	}
-	dir := filepath.Join(home, ".capri")
-	clientPath := filepath.Join(dir, "google_client.json")
-	tokenPath := filepath.Join(dir, "google_token.json")
-
-	if _, err := os.Stat(tokenPath); err != nil {
-		return // belum terhubung ke Google Calendar
-	}
-	cfg, err := calendar.LoadClientConfig(clientPath)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "capri: poll config:", err)
-		return
-	}
-	svc, err := calendar.Service(ctx, cfg, tokenPath)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "capri: poll service:", err)
-		return
-	}
-
-	fetchCtx, cancel := context.WithTimeout(ctx, pollTimeout)
-	defer cancel()
 	now := time.Now()
-	events, err := calendar.FetchEvents(fetchCtx, svc, now, now.Add(pollLookahead))
-	if err != nil {
-		if calendar.IsRevoked(err) {
-			// Akses dicabut: beri tahu UI sekali, lalu tunggu login ulang.
-			if authLost.CompareAndSwap(false, true) {
-				runtime.EventsEmit(a.ctx, "auth_lost", map[string]string{
-					"message": "Google Calendar access was revoked. Click Connect Calendar to reconnect.",
-				})
-			}
-			return
+	events := a.localEvents(now)
+
+	gEvents, err := a.googleEvents(ctx, now)
+	switch {
+	case err == nil:
+		authLost.Store(false)
+		events = append(events, gEvents...)
+	case errors.Is(err, errNotConnected):
+		// Google belum terhubung: cukup pakai jadwal lokal.
+	case calendar.IsRevoked(err):
+		if authLost.CompareAndSwap(false, true) {
+			runtime.EventsEmit(a.ctx, "auth_lost", map[string]string{
+				"message": "Google Calendar access was revoked. Click the menu and choose Connect Calendar.",
+			})
 		}
-		fmt.Fprintln(os.Stderr, "capri: poll fetch:", err)
-		return
+	default:
+		fmt.Fprintln(os.Stderr, "capri: poll google:", err)
 	}
-	authLost.Store(false)
 
 	for _, e := range reminders.Due(events, now, calendar.DefaultLeadTime) {
+		start := e.Start.Format("15:04")
+		nags.put(calendar.Key(e), e.Title, start, nagReminder, now)
 		runtime.EventsEmit(a.ctx, "reminder", map[string]string{
 			"title": e.Title,
-			"start": e.Start.Format("15:04"),
+			"start": start,
 		})
 	}
 
 	for _, e := range reminders.Missed(now) {
+		pending.set(calendar.Key(e), e.Title)
+		start := e.Start.Format("15:04")
+		nags.put(calendar.Key(e), e.Title, start, nagReason, now)
 		runtime.EventsEmit(a.ctx, "missed", map[string]string{
 			"key":   calendar.Key(e),
 			"title": e.Title,
-			"start": e.Start.Format("15:04"),
+			"start": start,
 		})
 	}
 
 	a.maybeCheckin(events, now)
+}
+
+// localEvents mengambil jadwal yang dibuat lewat chat. Tidak butuh Google Calendar.
+func (a *App) localEvents(now time.Time) []calendar.Event {
+	a.mu.Lock()
+	db := a.db
+	a.mu.Unlock()
+	if db == nil {
+		return nil
+	}
+	items, err := memory.UpcomingSchedule(db, now, now.Add(pollLookahead))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "capri: jadwal lokal:", err)
+		return nil
+	}
+	out := make([]calendar.Event, 0, len(items))
+	for _, it := range items {
+		out = append(out, calendar.Event{
+			ID:    fmt.Sprintf("local-%d", it.ID),
+			Title: it.Title,
+			Start: it.Start,
+			End:   it.End,
+		})
+	}
+	return out
+}
+
+// googleEvents mengambil event Google Calendar. Mengembalikan errNotConnected jika belum terhubung.
+func (a *App) googleEvents(ctx context.Context, now time.Time) ([]calendar.Event, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	dir := filepath.Join(home, ".capri")
+	tokenPath := filepath.Join(dir, "google_token.json")
+	if _, err := os.Stat(tokenPath); err != nil {
+		return nil, errNotConnected
+	}
+	cfg, err := calendar.LoadClientConfig(filepath.Join(dir, "google_client.json"))
+	if err != nil {
+		return nil, err
+	}
+	svc, err := calendar.Service(ctx, cfg, tokenPath)
+	if err != nil {
+		return nil, err
+	}
+	fetchCtx, cancel := context.WithTimeout(ctx, pollTimeout)
+	defer cancel()
+	return calendar.FetchEvents(fetchCtx, svc, now, now.Add(pollLookahead))
 }
 
 // maybeCheckin mengirim check-in pagi atau malam, paling banyak sekali per slot per hari.
@@ -185,8 +222,7 @@ func (a *App) maybeCheckin(events []calendar.Event, now time.Time) {
 	runtime.EventsEmit(a.ctx, "checkin", map[string]string{"message": msg})
 }
 
-// ConnectCalendar menghubungkan Google Calendar. URL persetujuan dicetak di terminal,
-// lalu token disimpan setelah login selesai.
+// ConnectCalendar menghubungkan Google Calendar. Opsional: jadwal lewat chat tetap jalan tanpanya.
 func (a *App) ConnectCalendar() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -202,7 +238,6 @@ func (a *App) ConnectCalendar() (string, error) {
 	if err := calendar.Login(a.ctx, cfg, tokenPath); err != nil {
 		return "", err
 	}
-	// Login ulang berhasil, jadi notifikasi berikutnya boleh muncul lagi kalau terjadi.
 	authLost.Store(false)
 
 	svc, err := calendar.Service(a.ctx, cfg, tokenPath)
@@ -214,6 +249,5 @@ func (a *App) ConnectCalendar() (string, error) {
 	if err != nil {
 		return "", err
 	}
-
-	return fmt.Sprintf("Terhubung. %d event dalam 24 jam ke depan.", len(events)), nil
+	return fmt.Sprintf("Connected. %d Google events in the next 24 hours.", len(events)), nil
 }

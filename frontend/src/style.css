@@ -1,26 +1,143 @@
-html {
-    background-color: rgba(27, 38, 54, 1);
-    text-align: center;
-    color: white;
+:root { --panel: #223047; --accent: #2c3e5c; --fg: #eee; --red: #ff1a3c; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: transparent; color: var(--fg); font-family: sans-serif; }
+body { padding: 8px; overflow: hidden; display: flex; flex-direction: column; }
+.hidden { display: none !important; }
+
+#pet-wrap {
+  flex: none; display: flex; flex-direction: column; align-items: center;
+  --wails-draggable: drag; cursor: grab; user-select: none;
 }
 
-body {
-    margin: 0;
-    color: white;
-    font-family: "Nunito", -apple-system, BlinkMacSystemFont, "Segoe UI", "Roboto",
-    "Oxygen", "Ubuntu", "Cantarell", "Fira Sans", "Droid Sans", "Helvetica Neue",
-    sans-serif;
+/* Wajah dan balon mengikuti ukuran jendela, baik panel terbuka maupun tertutup. */
+#bubble {
+  max-width: min(78vw, 420px); min-height: 24px; padding: 10px 14px; margin-bottom: 6px;
+  background: #000; color: #fff; border-radius: 14px; box-shadow: 4px 4px 0 var(--red);
+  font-size: clamp(12px, 1.8vh, 16px); line-height: 1.35; text-align: center; overflow-wrap: anywhere;
+  opacity: 0; transition: opacity .3s;
+}
+#bubble.show { opacity: 1; }
+
+#pet {
+  position: relative; width: clamp(90px, 42vmin, 340px); height: clamp(90px, 42vmin, 340px);
+  cursor: pointer; display: flex; align-items: center; justify-content: center;
+  animation: bob 2.6s ease-in-out infinite; transition: transform .2s;
+}
+#pet.poked { animation: none; transform: scale(.94); }
+
+#face {
+  width: 100%; height: 100%; object-fit: contain;
+  transform-origin: 50% 80%; user-select: none; -webkit-user-drag: none;
+}
+#face.tilt { animation: tilt .9s ease-in-out; }
+#pet[data-mood="marah"] #face { animation: shake .25s linear infinite; }
+#pet.glitch-fx #face { filter: hue-rotate(90deg) saturate(2.4) contrast(1.4); transform: translateX(3px); }
+
+#ctx {
+  position: fixed; display: flex; flex-direction: column;
+  background: var(--panel); border-radius: 8px; padding: 4px; z-index: 10;
+  box-shadow: 0 4px 12px rgba(0,0,0,.4);
+}
+#ctx button {
+  background: none; border: none; color: var(--fg); text-align: left;
+  padding: 6px 12px; cursor: pointer; border-radius: 6px;
+}
+#ctx button:hover { background: var(--accent); }
+
+#panel {
+  flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px;
+  margin-top: 4px; padding: 10px; border-radius: 12px;
+  background: rgba(27, 38, 54, .97); box-shadow: 0 6px 16px rgba(0,0,0,.4);
+}
+#panel-head { flex: none; display: flex; justify-content: space-between; align-items: center; font-weight: bold; }
+#panel-head > div { display: flex; gap: 6px; align-items: center; }
+#panel-head button {
+  background: var(--accent); border: none; color: var(--fg); font-size: 12px;
+  padding: 4px 8px; border-radius: 6px; cursor: pointer;
+}
+#panel-close { font-size: 16px !important; }
+
+#dashboard {
+  flex: none; max-height: 130px; overflow-y: auto;
+  background: var(--accent); border-radius: 8px; padding: 8px 10px; font-size: 13px;
+}
+#dashboard p { margin: 2px 0; }
+
+/* Klik wajah saat panel terbuka menyembunyikan teks chat ini saja. Input tetap ada. */
+#chat-log {
+  flex: 1; min-height: 0; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 6px; padding-right: 4px;
+}
+body.chat-hidden #chat-log { display: none; }
+
+.msg {
+  padding: 8px 11px; border-radius: 10px; max-width: 88%;
+  font-size: clamp(12px, 1.8vh, 15px); line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.msg.capri { background: var(--accent); align-self: flex-start; }
+.msg.you { background: #3a4f73; align-self: flex-end; }
+.msg.sys { align-self: center; background: none; color: #9aa8bd; font-size: 12px; font-style: italic; }
+
+#ask-box { flex: none; display: flex; gap: 6px; align-items: center; margin-top: auto; }
+#ask-box input {
+  flex: 1; min-width: 0; padding: 10px 14px; border: none; color: #fff; font-size: 14px;
+  background: url('./assets/sprites/question_bar.png') center / 100% 100% no-repeat;
+}
+#ask-box input::placeholder { color: #9aa8bd; }
+#ask-box button { padding: 8px 12px; cursor: pointer; font-size: 13px; }
+#ask-box button:disabled { opacity: .5; }
+
+@keyframes bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+@keyframes tilt { 0%, 100% { transform: rotate(0); } 50% { transform: rotate(-6deg); } }
+@keyframes shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-2px); } 75% { transform: translateX(2px); } }
+
+/* Saat chat disembunyikan: latar panel dan header ikut hilang, hanya kotak input yang tersisa. */
+body.chat-hidden #panel {
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
+  gap: 0;
+  justify-content: flex-end;
+}
+body.chat-hidden #panel-head { display: none; }
+body.chat-hidden #dashboard { display: none; }
+
+/* Wajah responsif: mengikuti ukuran jendela (vmin). Aturan ini ditulis paling akhir jadi menimpa aturan sebelumnya. */
+#pet {
+  width: clamp(120px, 50vmin, 520px);
+  height: clamp(120px, 50vmin, 520px);
 }
 
-@font-face {
-    font-family: "Nunito";
-    font-style: normal;
-    font-weight: 400;
-    src: local(""),
-    url("assets/fonts/nunito-v16-latin-regular.woff2") format("woff2");
+/* Panel terbuka: wajah tetap besar tapi memberi ruang untuk chat. */
+body.panel-open #pet {
+  width: clamp(100px, 32vmin, 320px);
+  height: clamp(100px, 32vmin, 320px);
 }
 
-#app {
-    height: 100vh;
-    text-align: center;
+/* Chat disembunyikan: wajah dibuat paling besar, hanya input yang tersisa di bawah. */
+body.panel-open.chat-hidden #pet {
+  width: clamp(160px, 70vmin, 640px);
+  height: clamp(160px, 70vmin, 640px);
+}
+
+/* Balon ikut membesar sedikit mengikuti jendela. */
+#bubble { font-size: clamp(13px, 2.2vmin, 18px); }
+
+/* Chat disembunyikan: wajah dibatasi tinggi jendela supaya kotak input selalu tampil di bawah. */
+body.panel-open.chat-hidden #pet-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  justify-content: center;
+}
+body.panel-open.chat-hidden #pet {
+  width: min(70vmin, 50vh);
+  height: min(70vmin, 50vh);
+  min-width: 120px;
+  min-height: 120px;
+}
+body.panel-open.chat-hidden #panel {
+  flex: none;
+}
+body.panel-open.chat-hidden #ask-box {
+  display: flex !important;
 }

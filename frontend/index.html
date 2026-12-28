@@ -4,17 +4,40 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Capri</title>
+  <link rel="stylesheet" href="./src/style.css" />
 </head>
-<body style="font-family: sans-serif; background:#1b2636; color:#eee; padding:20px;">
-  <h2>Capri</h2>
-  <p>Mood: <b id="mood">...</b></p>
-  <form id="form">
-    <input id="task" placeholder="Missed task" required style="width:100%; padding:6px;" />
-    <textarea id="reason" placeholder="Your reason (type or speak)" required rows="2" style="width:100%; padding:6px; margin-top:6px;"></textarea>
-    <button type="button" id="mic" style="margin-top:8px; padding:6px 14px;">🎤 Speak (5s)</button>
-    <button type="submit" style="margin-top:8px; padding:6px 14px;">Send</button>
-  </form>
-  <p id="response" style="margin-top:16px; white-space:pre-wrap;"></p>
+<body>
+  <div id="pet-wrap">
+    <div id="bubble"></div>
+    <div id="pet" data-mood="netral" title="Click: show or hide chat">
+      <img id="face" alt="Capri" />
+    </div>
+  </div>
+
+  <div id="ctx" class="hidden">
+    <button type="button" id="ctx-open">Show / hide chat</button>
+    <button type="button" id="ctx-dashboard">Dashboard</button>
+    <button type="button" id="ctx-connect">Connect Calendar</button>
+    <button type="button" id="ctx-quit">Quit Capri</button>
+  </div>
+
+  <div id="panel" class="hidden">
+    <div id="panel-head">
+      <span>Capri</span>
+      <div>
+        <button type="button" id="size-btn">Size M</button>
+        <button type="button" id="panel-close" title="Hide (Esc)">×</button>
+      </div>
+    </div>
+    <div id="dashboard" class="hidden"></div>
+    <div id="chat-log"></div>
+    <form id="ask-box">
+      <button type="button" id="mic">Speak (5s)</button>
+      <input id="ask-input" placeholder="Talk to Capri..." maxlength="500" autocomplete="off" />
+      <button type="submit">Send</button>
+    </form>
+  </div>
+
   <script type="module" src="./src/main.js"></script>
 </body>
 </html>

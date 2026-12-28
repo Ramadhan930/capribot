@@ -6,8 +6,20 @@ export function ConnectCalendar() {
   return window['go']['main']['App']['ConnectCalendar']();
 }
 
+export function GetChatHistory() {
+  return window['go']['main']['App']['GetChatHistory']();
+}
+
+export function GetDashboard() {
+  return window['go']['main']['App']['GetDashboard']();
+}
+
 export function GetMood() {
   return window['go']['main']['App']['GetMood']();
+}
+
+export function LogLine(arg1, arg2) {
+  return window['go']['main']['App']['LogLine'](arg1, arg2);
 }
 
 export function RecordAndTranscribe(arg1) {
@@ -16,4 +28,8 @@ export function RecordAndTranscribe(arg1) {
 
 export function SubmitReason(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['SubmitReason'](arg1, arg2, arg3, arg4);
+}
+
+export function Talk(arg1) {
+  return window['go']['main']['App']['Talk'](arg1);
 }

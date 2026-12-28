@@ -19,7 +19,7 @@ import (
 	"google.golang.org/api/option"
 )
 
-const scope = gcal.CalendarReadonlyScope
+const scope = gcal.CalendarEventsScope
 
 // LoadClientConfig membaca client secret dari Google Cloud Console.
 func LoadClientConfig(path string) (*oauth2.Config, error) {

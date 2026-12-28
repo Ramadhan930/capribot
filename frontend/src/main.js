@@ -1,92 +1,130 @@
-import { SubmitReason, GetMood, RecordAndTranscribe, ConnectCalendar } from '../wailsjs/go/main/App.js'
+import { Talk, GetMood, RecordAndTranscribe, ConnectCalendar, LogLine } from '../wailsjs/go/main/App.js'
 import { EventsOn } from '../wailsjs/runtime/runtime.js'
+import { setMood, say, startIdle, glitch, setListening, setExpression, walkToMood } from './pet.js'
+import { addChat, initMenu, loadHistory } from './chat.js'
+import { openPanel } from './panel.js'
+import { errText } from './util.js'
 
-// Ganti ke 'id' kalau mau respons Bahasa Indonesia.
-const LANG = 'en'
-
-const form = document.getElementById('form')
-const taskEl = document.getElementById('task')
-const reasonEl = document.getElementById('reason')
-const responseEl = document.getElementById('response')
-const moodEl = document.getElementById('mood')
+const askBox = document.getElementById('ask-box')
+const askInput = document.getElementById('ask-input')
 const micBtn = document.getElementById('mic')
-const connectBtn = document.getElementById('connect')
 
-// Kunci pertanyaan dari pengingat yang belum dijawab. Kosong kalau user mengetik sendiri.
-let pendingKey = ''
+const PH_DEFAULT = 'Talk to Capri...'
+const PH_REASON = 'Why? Type or speak your reason...'
+let awaitingReason = false
+
+function setAwaiting(on) {
+  awaitingReason = on
+  askInput.placeholder = on ? PH_REASON : PH_DEFAULT
+}
+
+// Balasan dari latar belakang: balon, chat, dan dicatat ke riwayat.
+function reply(text, ms = 10000) {
+  say(text, ms)
+  addChat('capri', text)
+  LogLine('capri', text).catch(() => {})
+}
 
 function refreshMood() {
-  GetMood().then((m) => (moodEl.textContent = m))
+  GetMood().then((m) => setMood(m, false))
 }
-refreshMood()
+
+EventsOn('mood', (m) => setMood(m.mood))
 
 EventsOn('reminder', (r) => {
-  responseEl.textContent = `Heads up: "${r.title}" starts around ${r.start}.`
+  setExpression('surprised', 3000)
+  reply(`Heads up: "${r.title}" starts around ${r.start}.`)
 })
 
 EventsOn('missed', (m) => {
-  pendingKey = m.key
-  taskEl.value = m.title
-  reasonEl.value = ''
-  responseEl.textContent = `You missed "${m.title}" (${m.start}). Why? You have 10 minutes to answer.`
-  reasonEl.focus()
+  setExpression('disappointed', 4000)
+  setAwaiting(true)
+  const q = `You missed "${m.title}" (${m.start}). Why? You have 10 minutes to answer.`
+  say(q, 0)
+  addChat('capri', q)
+  LogLine('capri', q).catch(() => {})
+  openPanel()
+  askInput.focus()
 })
 
 EventsOn('expired', (x) => {
-  if (pendingKey === x.key) pendingKey = ''
-  responseEl.textContent = `No answer for "${x.title}". Recorded as missed.`
+  setAwaiting(false)
+  setExpression('disappointed', 4000)
+  reply(`No answer for "${x.title}". Recorded as missed.`)
   refreshMood()
 })
 
 EventsOn('checkin', (c) => {
-  // Jangan menimpa pertanyaan yang sedang menunggu jawabanmu.
-  if (pendingKey) return
-  responseEl.textContent = c.message
+  // Jangan menimpa pertanyaan yang sedang menunggu alasanmu.
+  if (awaitingReason) return
+  reply(c.message, 12000)
 })
 
 EventsOn('auth_lost', (x) => {
-  responseEl.textContent = x.message
+  reply(x.message, 15000)
+  glitch(800)
 })
 
-connectBtn.addEventListener('click', async () => {
-  connectBtn.disabled = true
-  connectBtn.textContent = 'Waiting for Google...'
-  responseEl.textContent = 'Open the URL printed in the WSL terminal in your Windows browser.'
+askBox.addEventListener('submit', async (e) => {
+  e.preventDefault()
+  const text = askInput.value.trim()
+  if (!text) return
+  askInput.value = ''
+  addChat('you', text)
+  askInput.disabled = true
   try {
-    const msg = await ConnectCalendar()
-    responseEl.textContent = msg
+    const v = await Talk(text)
+    if (v.action) addChat('sys', v.action)
+    addChat('capri', v.reply)
+    say(v.reply, v.awaitingReason ? 0 : 10000)
+    if (v.intent === 'apology') {
+      walkToMood(v.mood)
+    } else {
+      setExpression(v.expression, 5000)
+    }
+    setAwaiting(v.awaitingReason)
   } catch (err) {
-    responseEl.textContent = 'Error: ' + err
+    addChat('sys', errText(err))
+    glitch(600)
   } finally {
-    connectBtn.disabled = false
-    connectBtn.textContent = 'Connect Calendar'
+    askInput.disabled = false
+    askInput.focus()
   }
 })
 
 micBtn.addEventListener('click', async () => {
   micBtn.disabled = true
   micBtn.textContent = 'Listening...'
+  setListening(true)
   try {
     const text = await RecordAndTranscribe(5)
-    reasonEl.value = reasonEl.value ? reasonEl.value + ' ' + text : text
+    askInput.value = askInput.value ? askInput.value + ' ' + text : text
   } catch (err) {
-    responseEl.textContent = 'Error: ' + err
+    addChat('sys', errText(err))
+    glitch(600)
   } finally {
+    setListening(false)
     micBtn.disabled = false
     micBtn.textContent = 'Speak (5s)'
   }
 })
 
-form.addEventListener('submit', async (e) => {
-  e.preventDefault()
-  responseEl.textContent = 'Thinking...'
+async function connect() {
+  addChat('sys', 'Open the URL printed in the WSL terminal in your Windows browser.')
   try {
-    const r = await SubmitReason(pendingKey, taskEl.value, reasonEl.value, LANG)
-    responseEl.textContent = r.response
-    moodEl.textContent = r.mood
-    pendingKey = ''
-    reasonEl.value = ''
+    addChat('sys', await ConnectCalendar())
   } catch (err) {
-    responseEl.textContent = 'Error: ' + err
+    addChat('sys', errText(err))
   }
+}
+
+refreshMood()
+startIdle()
+initMenu({ onConnect: connect })
+loadHistory()
+
+// Pengingat ulang saat user belum menjawab. Berhenti saat user mengirim pesan.
+EventsOn('nag', (n) => {
+  setExpression('annoyed', 4000)
+  reply(n.message, 8000)
 })
