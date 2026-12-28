@@ -13,8 +13,11 @@ import (
 	"capri-test/internal/memory"
 )
 
+// googleLabel adalah tempat penyimpanan yang dianggap berhasil di Google.
+const googleLabel = "Google Calendar"
+
 // handleSchedule membuat jadwal dari chat. Google Calendar dicoba lebih dulu,
-// dan kalau tidak tersedia jadwal disimpan lokal supaya tetap bisa diingatkan.
+// dan kalau gagal jadwal disimpan lokal. Balasan dibuat dari hasil ini, bukan dari model.
 func (a *App) handleSchedule(res llm.TalkResult) (TalkView, error) {
 	start, err := time.Parse(time.RFC3339, res.Start)
 	if err != nil || !start.After(time.Now()) {
@@ -42,18 +45,27 @@ func (a *App) handleSchedule(res llm.TalkResult) (TalkView, error) {
 	}
 
 	return TalkView{
-		Reply:      tidyReply(res.Reply),
+		Reply:      scheduleReply(where, title, start),
 		Expression: exprFor(res.Mood),
 		Intent:     llm.IntentSchedule,
 		Action:     fmt.Sprintf("Scheduled in %s: %s, %s", where, title, start.Format("Mon 02 Jan 15:04")),
 	}, nil
 }
 
-// saveSchedule menyimpan ke Google Calendar. Mengembalikan label tempat penyimpanan untuk ditampilkan.
+// scheduleReply menulis konfirmasi sesuai tempat penyimpanan yang benar-benar berhasil.
+func scheduleReply(where, title string, start time.Time) string {
+	when := start.Format("Mon 02 Jan 15:04")
+	if where == googleLabel {
+		return fmt.Sprintf("Done. \"%s\" is on your Google Calendar for %s.", title, when)
+	}
+	return fmt.Sprintf("Google Calendar didn't respond, so I saved \"%s\" for %s locally. I'll still remind you.", title, when)
+}
+
+// saveSchedule menyimpan ke Google Calendar. Mengembalikan label tempat penyimpanan yang berhasil.
 func (a *App) saveSchedule(title string, start, end time.Time) (string, error) {
 	gerr := a.createGoogleEvent(title, start, end)
 	if gerr == nil {
-		return "Google Calendar", nil
+		return googleLabel, nil
 	}
 
 	label := "local storage (Google not connected)"
@@ -93,7 +105,7 @@ func (a *App) createGoogleEvent(title string, start, end time.Time) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(a.ctx, pollTimeout)
+	ctx, cancel := context.WithTimeout(a.ctx, 60*time.Second)
 	defer cancel()
 	_, err = calendar.Create(ctx, svc, title, start, end)
 	return err

@@ -67,3 +67,34 @@ func UpcomingSchedule(db *sql.DB, now, to time.Time) ([]ScheduleItem, error) {
 	}
 	return out, rows.Err()
 }
+
+// DeleteSchedule menghapus satu jadwal lokal.
+func DeleteSchedule(db *sql.DB, id int64) error {
+	if err := ensureSchedule(db); err != nil {
+		return err
+	}
+	res, err := db.Exec(`DELETE FROM schedule WHERE id = ?`, id)
+	if err != nil {
+		return fmt.Errorf("delete schedule: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("jadwal %d tidak ditemukan", id)
+	}
+	return nil
+}
+
+// UpdateSchedule mengubah waktu satu jadwal lokal.
+func UpdateSchedule(db *sql.DB, id int64, start, end time.Time) error {
+	if err := ensureSchedule(db); err != nil {
+		return err
+	}
+	res, err := db.Exec(`UPDATE schedule SET start_at = ?, end_at = ? WHERE id = ?`,
+		start.Unix(), end.Unix(), id)
+	if err != nil {
+		return fmt.Errorf("update schedule: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("jadwal %d tidak ditemukan", id)
+	}
+	return nil
+}

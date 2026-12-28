@@ -21,3 +21,23 @@ func Create(ctx context.Context, svc *gcal.Service, title string, start, end tim
 	}
 	return created.Id, nil
 }
+
+// Delete menghapus satu event dari kalender utama.
+func Delete(ctx context.Context, svc *gcal.Service, eventID string) error {
+	if err := svc.Events.Delete("primary", eventID).Context(ctx).Do(); err != nil {
+		return fmt.Errorf("calendar: hapus event: %w", err)
+	}
+	return nil
+}
+
+// Move memindahkan satu event ke waktu baru.
+func Move(ctx context.Context, svc *gcal.Service, eventID string, start, end time.Time) error {
+	patch := &gcal.Event{
+		Start: &gcal.EventDateTime{DateTime: start.Format(time.RFC3339)},
+		End:   &gcal.EventDateTime{DateTime: end.Format(time.RFC3339)},
+	}
+	if _, err := svc.Events.Patch("primary", eventID, patch).Context(ctx).Do(); err != nil {
+		return fmt.Errorf("calendar: pindahkan event: %w", err)
+	}
+	return nil
+}
