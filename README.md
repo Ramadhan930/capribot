@@ -43,4 +43,4 @@ wails build -tags webkit2_41
 Di WSL, jalankan `export GODEBUG=netdns=go+4` agar koneksi ke Google memakai IPv4.
 
 ## Lisensi
-Tentukan sebelum publik. Kalau belum, tambahkan `LICENSE` dengan pilihan yang kamu inginkan.
+MIT. Lihat file [LICENSE](LICENSE) untuk teks lengkapnya.
