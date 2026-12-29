@@ -129,9 +129,9 @@ func (a *App) talk(text string, history []llm.Turn) (TalkView, error) {
 	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
 	defer cancel()
 	res, err := judge.Talk(ctx, llm.TalkInput{
-		Text: text,
-		Mood: mood,
-		Now:  time.Now().Format(time.RFC3339),
+		Text:    text,
+		Mood:    mood,
+		Now:     time.Now().Format(time.RFC3339),
 		History: history,
 	})
 	if err != nil {
@@ -140,6 +140,9 @@ func (a *App) talk(text string, history []llm.Turn) (TalkView, error) {
 
 	switch res.Intent {
 	case llm.IntentMissed:
+		if !containsAny(strings.ToLower(text), pastWords) || !mentionsTask(text) {
+			return TalkView{Reply: tidyReply(res.Reply), Expression: exprFor(res.Mood), Intent: llm.IntentChat}, nil
+		}
 		return a.handleMissed(res)
 	case llm.IntentSchedule:
 		return a.handleSchedule(res)
@@ -189,6 +192,10 @@ func (a *App) handleMissed(res llm.TalkResult) (TalkView, error) {
 	}
 	if res.Reason == "" {
 		pending.set("", task)
+		reply := tidyReply(res.Reply)
+		if !strings.Contains(reply, "?") {
+			reply += " Why did you miss it?"
+		}
 		return TalkView{
 			Reply:          tidyReply(res.Reply),
 			Expression:     exprFor(res.Mood),

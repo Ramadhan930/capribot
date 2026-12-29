@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestLooksLikeQuery(t *testing.T) {
 	yes := []string{
@@ -71,3 +74,4 @@ func TestGenericTarget(t *testing.T) {
 		t.Error("projek bukan kata generik")
 	}
 }
+

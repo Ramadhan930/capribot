@@ -43,6 +43,10 @@ func (a *App) Talk(text string) (TalkView, error) {
 		return TalkView{}, err
 	}
 
+	if view.Intent == llm.IntentChat && looksLikeScheduleList(view.Reply) {
+		view = a.answerQuery(text)
+	}
+
 	// Kalau model menganggap ini obrolan padahal kalimatnya jelas jadwal baru, coba ekstraksi terpisah.
 	if view.Intent != llm.IntentSchedule && looksLikeSchedule(text) {
 		if sv, ok := a.scheduleFromText(text); ok {

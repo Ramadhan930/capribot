@@ -42,6 +42,11 @@ func isGenericTarget(s string) bool {
 // dan laporan tugas yang terlewat tidak dianggap pertanyaan.
 func looksLikeQuery(text string) bool {
 	t := strings.ToLower(text)
+	if strings.HasPrefix(t, "is ") || strings.HasPrefix(t, "apa ") || strings.HasPrefix(t, "ada ") || strings.HasPrefix(t, "what ") || strings.HasPrefix(t, "do i ") || strings.HasSuffix(strings.TrimSpace(t), "?") {
+		if containsAny(t, queryWords) && !containsAny(t, pastWords) {
+			return true
+		}
+	}
 	if containsAny(t, pastWords) || looksLikeSchedule(text) || looksLikeManage(text) {
 		return false
 	}
@@ -259,4 +264,14 @@ func (a *App) queryIntro(text string, total int, labels []string) string {
 		return fallback
 	}
 	return line
+}
+
+// mentionsTask menandai kalimat yang menyebut tugas atau event. Tanpa ini, kalimat seperti
+// "I missed that text" bisa tercatat sebagai tugas terlewat.
+func mentionsTask(text string) bool {
+	t := strings.ToLower(text)
+	return containsAny(t, []string{
+		"task", "tugas", "meeting", "rapat", "class", "kelas", "project", "projek",
+		"event", "jadwal", "schedule", "appointment", "janji",
+	})
 }
