@@ -1,19 +1,46 @@
-# README
+# Capri
 
-## About
+Asisten desktop pribadi dengan wajah dan kepribadian sarkas-tapi-peduli. Capri mengingatkan jadwal, menanyakan alasan saat tugas terlewat, dan bisa menambah, menggeser, atau menghapus jadwal lewat chat. Setiap perubahan kalender selalu meminta persetujuan kamu.
 
-This is the official Wails Vanilla template.
+## Apa yang ada di v1
+- Chat tunggal: obrolan, tugas terlewat, dan jadwal lewat kalimat biasa atau suara
+- Pengingat 15 menit sebelum jadwal, diulang sampai kamu menjawab
+- Penilaian alasan tugas terlewat (excused atau invalid), dan mood yang berubah sesuai
+- Jadwal ke Google Calendar (opsional), atau disimpan lokal jika Google belum terhubung
+- Dashboard (mood, streak, tugas terlewat, sisa kuota) dan riwayat chat
 
-You can configure the project by editing `wails.json`. More information about the project settings can be found
-here: https://wails.io/docs/reference/project-config
+## Persyaratan
+- Windows 10 atau 11 dengan WSL2 dan Ubuntu (untuk pengembangan)
+- Atau file `Capri.exe` dari rilis (untuk pemakaian)
+- Kunci API Groq gratis dari https://console.groq.com
 
-## Live Development
+## Pasang dan jalankan (rilis Windows)
+1. Unduh `Capri.exe` dari halaman Releases.
+2. Buat kunci Groq di console Groq, lalu buat file `%USERPROFILE%\.capri\config.json` dengan isi:
+   ```json
+   {"groq_api_key": "kunci_kamu"}
+   ```
+3. Jalankan `Capri.exe`. Windows SmartScreen mungkin memberi peringatan karena aplikasi belum bertanda tangan. Pilih **More info**, lalu **Run anyway**.
 
-To run in live development mode, run `wails dev` in the project directory. This will run a Vite development
-server that will provide very fast hot reload of your frontend changes. If you want to develop in a browser
-and have access to your Go methods, there is also a dev server that runs on http://localhost:34115. Connect
-to this in your browser, and you can call your Go code from devtools.
+## Google Calendar (opsional)
+Tanpa Google, jadwal tetap disimpan lokal dan diingatkan. Untuk menghubungkan Google, buat proyek di Google Cloud, aktifkan Google Calendar API, buat OAuth client (Desktop app), lalu simpan file client secret sebagai `%USERPROFILE%\.capri\google_client.json`. Dari menu, pilih **Connect Capri**.
 
-## Building
+## Kuota
+Setiap akun Groq gratis punya batas harian. Capri membagi jatahnya lokal: 60 untuk chat dan 30 untuk penilaian alasan. Sisanya terlihat di Dashboard. Kalau habis, Capri memberi tahu dan mencoba lagi besok. Setiap orang sebaiknya memakai kunci Groq sendiri.
 
-To build a redistributable, production mode package, use `wails build`.
+## Privasi
+- Setiap pesan yang kamu ketik atau ucapkan, beserta riwayat percakapan singkat sebagai konteks, dikirim ke Groq untuk diproses. Rekaman suara dikirim ke Groq untuk transkripsi.
+- Data disimpan hanya di komputermu: `%USERPROFILE%\.capri\` (database, riwayat chat, token Google, dan penghitung kuota).
+- Capri tidak menjual atau membagikan data ke pihak lain selain Groq dan Google (jika kamu menghubungkannya).
+- Untuk menghapus semua data, hapus folder `%USERPROFILE%\.capri\`. Untuk mencabut akses Google, buka https://myaccount.google.com/permissions.
+
+## Pengembangan (WSL)
+
+go test ./...
+wails dev -tags webkit2_41
+wails build -tags webkit2_41
+
+Di WSL, jalankan `export GODEBUG=netdns=go+4` agar koneksi ke Google memakai IPv4.
+
+## Lisensi
+Tentukan sebelum publik. Kalau belum, tambahkan `LICENSE` dengan pilihan yang kamu inginkan.
