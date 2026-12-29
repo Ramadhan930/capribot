@@ -21,7 +21,7 @@ type plainRequest struct {
 // Chat mengirim percakapan bebas dan mengembalikan teks biasa, tanpa format JSON.
 // Memakai throttling dan batas harian yang sama dengan Judge.
 func (c *Client) Chat(ctx context.Context, system, user string) (string, error) {
-	if err := c.reserve(ctx); err != nil {
+	if err := c.reserve(ctx, PoolChat); err != nil {
 		return "", err
 	}
 

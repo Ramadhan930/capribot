@@ -29,7 +29,7 @@ func (a *App) handleApology(res llm.TalkResult) (TalkView, error) {
 	}
 
 	return TalkView{
-		Reply:  tidyReply(res.Reply),
+		Reply:  tidyReply(stripScheduleLines(res.Reply)),
 		Intent: llm.IntentApology,
 		Mood:   string(a.mood.Mood),
 	}, nil

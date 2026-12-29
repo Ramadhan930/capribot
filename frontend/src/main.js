@@ -1,27 +1,33 @@
-import { Talk, GetMood, RecordAndTranscribe, ConnectCalendar, LogLine } from '../wailsjs/go/main/App.js'
-import { EventsOn } from '../wailsjs/runtime/runtime.js'
-import { setMood, say, startIdle, glitch, setListening, setExpression, walkToMood } from './pet.js'
-import { addChat, initMenu, loadHistory } from './chat.js'
-import { openPanel } from './panel.js'
+import { Talk, GetMood, RecordAndTranscribe, LogLine } from '../wailsjs/go/main/App.js'
+import { EventsOn, WindowSetSize } from '../wailsjs/runtime/runtime.js'
+import micropon from './assets/sprites/micropon.png'
+import { setMood, say, startIdle, glitch, setExpression, walkToMood } from './pet.js'
+import { initViews } from './views.js'
 import { errText } from './util.js'
 
-const askBox = document.getElementById('ask-box')
-const askInput = document.getElementById('ask-input')
-const micBtn = document.getElementById('mic')
+// Ukuran jendela portrait seperti mockup. Tidak ada tombol ukuran lagi.
+const WINDOW = { w: 340, h: 480 }
 
-const PH_DEFAULT = 'Talk to Capri...'
+const composer = document.getElementById('composer')
+const input = document.getElementById('ask-input')
+const micBtn = document.getElementById('mic')
+const micIcon = document.getElementById('mic-icon')
+
+const PH_DEFAULT = 'Write the question here...'
 const PH_REASON = 'Why? Type or speak your reason...'
 let awaitingReason = false
 
+micIcon.src = micropon
+
 function setAwaiting(on) {
   awaitingReason = on
-  askInput.placeholder = on ? PH_REASON : PH_DEFAULT
+  input.placeholder = on ? PH_REASON : PH_DEFAULT
 }
 
-// Balasan dari latar belakang: balon, chat, dan dicatat ke riwayat.
+// Balasan dari latar belakang (pengingat, check-in): balon bicara dan dicatat ke riwayat.
+// Balasan dari Talk sudah dicatat oleh Go, jadi tidak dicatat lagi di sini.
 function reply(text, ms = 10000) {
   say(text, ms)
-  addChat('capri', text)
   LogLine('capri', text).catch(() => {})
 }
 
@@ -41,10 +47,8 @@ EventsOn('missed', (m) => {
   setAwaiting(true)
   const q = `You missed "${m.title}" (${m.start}). Why? You have 10 minutes to answer.`
   say(q, 0)
-  addChat('capri', q)
   LogLine('capri', q).catch(() => {})
-  openPanel()
-  askInput.focus()
+  input.focus()
 })
 
 EventsOn('expired', (x) => {
@@ -65,18 +69,17 @@ EventsOn('auth_lost', (x) => {
   glitch(800)
 })
 
-askBox.addEventListener('submit', async (e) => {
+composer.addEventListener('submit', async (e) => {
   e.preventDefault()
-  const text = askInput.value.trim()
+  const text = input.value.trim()
   if (!text) return
-  askInput.value = ''
-  addChat('you', text)
-  askInput.disabled = true
+  input.value = ''
+  input.disabled = true
+  say('…', 0)
   try {
     const v = await Talk(text)
-    if (v.action) addChat('sys', v.action)
-    addChat('capri', v.reply)
-    say(v.reply, v.awaitingReason ? 0 : 10000)
+    const line = v.action ? `${v.reply}\n(${v.action})` : v.reply
+    say(line, v.awaitingReason ? 0 : 10000)
     if (v.intent === 'apology') {
       walkToMood(v.mood)
     } else {
@@ -84,47 +87,51 @@ askBox.addEventListener('submit', async (e) => {
     }
     setAwaiting(v.awaitingReason)
   } catch (err) {
-    addChat('sys', errText(err))
+    say(errText(err), 8000)
     glitch(600)
   } finally {
-    askInput.disabled = false
-    askInput.focus()
+    input.disabled = false
+    input.focus()
   }
 })
 
 micBtn.addEventListener('click', async () => {
   micBtn.disabled = true
-  micBtn.textContent = 'Listening...'
-  setListening(true)
+  micBtn.classList.add('listening')
+  say('Listening…', 0)
   try {
     const text = await RecordAndTranscribe(5)
-    askInput.value = askInput.value ? askInput.value + ' ' + text : text
+    input.value = input.value ? input.value + ' ' + text : text
   } catch (err) {
-    addChat('sys', errText(err))
+    say(errText(err), 6000)
     glitch(600)
   } finally {
-    setListening(false)
+    micBtn.classList.remove('listening')
     micBtn.disabled = false
-    micBtn.textContent = 'Speak (5s)'
+    say('', 1)
   }
 })
 
-async function connect() {
-  addChat('sys', 'Open the URL printed in the WSL terminal in your Windows browser.')
-  try {
-    addChat('sys', await ConnectCalendar())
-  } catch (err) {
-    addChat('sys', errText(err))
-  }
-}
-
+WindowSetSize(WINDOW.w, WINDOW.h)
+initViews()
 refreshMood()
 startIdle()
-initMenu({ onConnect: connect })
-loadHistory()
+input.focus()
 
-// Pengingat ulang saat user belum menjawab. Berhenti saat user mengirim pesan.
-EventsOn('nag', (n) => {
-  setExpression('annoyed', 4000)
-  reply(n.message, 8000)
-})
+// Bingkai mengisi seluruh jendela. Konten (#app) dirancang di 340x480 lalu
+// diskalakan dan dipusatkan di dalam bingkai, jadi garis merah selalu di tepi jendela.
+const DESIGN = { w: 340, h: 480 }
+const frame = document.getElementById('frame')
+const app = document.getElementById('app')
+
+function fit() {
+  const cw = frame.clientWidth
+  const ch = frame.clientHeight
+  const s = Math.min(cw / DESIGN.w, ch / DESIGN.h)
+  app.style.transform = `scale(${s})`
+  app.style.left = `${(cw - DESIGN.w * s) / 2}px`
+  app.style.top = `${(ch - DESIGN.h * s) / 2}px`
+}
+
+window.addEventListener('resize', fit)
+fit()

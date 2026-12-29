@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -13,12 +12,11 @@ import (
 )
 
 const (
-	maxTalkLength = 500
-	maxTitleLen   = 200
-	replyLang     = "en"
+	maxTitleLen = 200
+	replyLang   = "auto" // balasan penilaian alasan mengikuti bahasa user
 )
 
-// pendingState menyimpan tugas yang sedang menunggu alasan user.
+// pendingState menyimpan tugas yang sedang menunggu alasan dari user.
 // Dipakai bersama oleh pengingat (pollLoop) dan chat (Talk), jadi punya mutex sendiri.
 type pendingState struct {
 	mu   sync.Mutex
@@ -53,17 +51,12 @@ func (p *pendingState) clearKey(key string) {
 	}
 }
 
+// exprByMood memetakan mood dari model ke nama ekspresi sprite.
 var exprByMood = map[string]string{
 	"happy": "happy", "neutral": "neutral", "sarcastic": "sarcasm", "annoyed": "annoyed",
 	"angry": "angry", "caring": "caring", "surprised": "surprised", "disappointed": "disappointed",
 }
 
-var exprByState = map[string]string{
-	"senang": "happy", "netral": "neutral", "sarkas": "sarcasm",
-	"kesal": "annoyed", "marah": "angry", "peduli": "caring",
-}
-
-// exprFor mengubah mood dari model menjadi nama ekspresi.
 func exprFor(mood string) string {
 	if e, ok := exprByMood[mood]; ok {
 		return e
@@ -71,15 +64,7 @@ func exprFor(mood string) string {
 	return "neutral"
 }
 
-// stateExpr mengubah mood dari state machine menjadi nama ekspresi.
-func stateExpr(mood string) string {
-	if e, ok := exprByState[mood]; ok {
-		return e
-	}
-	return "neutral"
-}
-
-// TalkView adalah balasan yang ditampilkan di chat.
+// TalkView adalah balasan yang dikirim ke UI.
 type TalkView struct {
 	Reply          string `json:"reply"`
 	Expression     string `json:"expression"`
@@ -96,68 +81,11 @@ type DashboardView struct {
 	Best       int                 `json:"best"`
 	MissedWeek int                 `json:"missedWeek"`
 	Recent     []memory.RecentTask `json:"recent"`
+	ChatLeft   int                 `json:"chatLeft"`
+	JudgeLeft  int                 `json:"judgeLeft"`
 }
 
-// Talk adalah satu-satunya pintu input user. Pesan dipahami sebagai alasan (jika Capri
-// sedang bertanya), tugas terlewat, jadwal baru, atau obrolan biasa.
-func (a *App) talk(text string, history []llm.Turn) (TalkView, error) {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return TalkView{}, errors.New("pesan kosong")
-	}
-	if len(text) > maxTalkLength {
-		return TalkView{}, fmt.Errorf("pesan maksimal %d karakter", maxTalkLength)
-	}
-
-	if _, task := pending.get(); task != "" {
-		switch strings.ToLower(text) {
-		case "cancel", "batal":
-			pending.clear()
-			return TalkView{Reply: "Okay, dropped it.", Expression: "neutral", Intent: llm.IntentChat}, nil
-		}
-		return a.answerPending(text)
-	}
-
-	a.mu.Lock()
-	judge := a.judge
-	mood := string(a.mood.Mood)
-	a.mu.Unlock()
-	if judge == nil {
-		return TalkView{}, errors.New("layanan belum siap: cek GROQ_API_KEY dan log startup")
-	}
-
-	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
-	defer cancel()
-	res, err := judge.Talk(ctx, llm.TalkInput{
-		Text:    text,
-		Mood:    mood,
-		Now:     time.Now().Format(time.RFC3339),
-		History: history,
-	})
-	if err != nil {
-		return TalkView{}, fmt.Errorf("balasan gagal: %w", err)
-	}
-
-	switch res.Intent {
-	case llm.IntentMissed:
-		if !containsAny(strings.ToLower(text), pastWords) || !mentionsTask(text) {
-			return TalkView{Reply: tidyReply(res.Reply), Expression: exprFor(res.Mood), Intent: llm.IntentChat}, nil
-		}
-		return a.handleMissed(res)
-	case llm.IntentSchedule:
-		return a.handleSchedule(res)
-	case llm.IntentApology:
-		return a.handleApology(res)
-	}
-
-	return TalkView{
-		Reply:      tidyReply(res.Reply),
-		Expression: exprFor(res.Mood),
-		Intent:     llm.IntentChat,
-	}, nil
-}
-
-// answerPending memakai pesan user sebagai alasan untuk tugas yang sedang ditanyakan.
+// answerPending memakai jawaban user sebagai alasan untuk tugas yang sedang ditanyakan.
 func (a *App) answerPending(reason string) (TalkView, error) {
 	key, task := pending.get()
 	r, err := a.SubmitReason(key, task, reason, replyLang)
@@ -181,42 +109,67 @@ func (a *App) answerPending(reason string) (TalkView, error) {
 		Expression: expr,
 		Intent:     llm.IntentMissed,
 		Action:     outcomeAction(r.Valid),
+		Mood:       r.Mood,
 	}, nil
 }
 
-// handleMissed mencatat tugas terlewat. Jika alasan belum ada, Capri bertanya dulu.
-func (a *App) handleMissed(res llm.TalkResult) (TalkView, error) {
-	task := res.Task
-	if task == "" {
-		task = "task"
-	}
-	if res.Reason == "" {
-		pending.set("", task)
-		reply := tidyReply(res.Reply)
-		if !strings.Contains(reply, "?") {
-			reply += " Why did you miss it?"
-		}
+// handleMissed mencatat tugas terlewat. Kalau nama tugas tidak jelas, Capri bertanya dulu.
+// Kalau alasan belum ada, Capri menanyakannya dan menunggu jawaban berikutnya.
+func (a *App) handleMissed(res llm.TalkResult, cands []candidate) (TalkView, error) {
+	if !taskKnown(res.Task, cands, a.recentTaskLines()) {
 		return TalkView{
-			Reply:          tidyReply(res.Reply),
-			Expression:     exprFor(res.Mood),
-			Intent:         llm.IntentMissed,
-			AwaitingReason: true,
+			Reply:      "Which task did you miss?",
+			Expression: "neutral",
+			Intent:     llm.IntentChat,
+		}, nil
+	}
+	if res.Task == "" {
+		return TalkView{
+			Reply:      "Which task did you miss?",
+			Expression: "neutral",
+			Intent:     llm.IntentChat,
 		}, nil
 	}
 
-	r, err := a.SubmitReason("", task, res.Reason, replyLang)
-	if err != nil {
-		return TalkView{}, err
+	if res.Reason == "" {
+		pending.set("", res.Task)
+		return TalkView{
+			Reply:          fmt.Sprintf("Okay, %q was missed. Why did you miss it?", res.Task),
+			Expression:     exprFor(res.Mood),
+			Intent:         llm.IntentMissed,
+			AwaitingReason: true,
+			Mood:           res.Mood,
+		}, nil
 	}
-	return TalkView{
-		Reply:      tidyReply(r.Response),
-		Expression: exprFor(res.Mood),
-		Intent:     llm.IntentMissed,
-		Action:     outcomeAction(r.Valid),
-	}, nil
+
+	// Laporan baru hanya dicatat setelah user menyetujui: salah tafsir model tidak langsung masuk database.
+	actions.set(pendingAction{
+		kind: "log", task: res.Task, reason: res.Reason, mood: res.Mood,
+		desc: fmt.Sprintf("log \"%s\" as missed (reason: %s)", res.Task, res.Reason),
+	})
+	return askView(fmt.Sprintf("Log \"%s\" as missed, with the reason \"%s\"? Reply yes or no.", res.Task, res.Reason)), nil
 }
 
-// handleSchedule menyimpan jadwal lokal. Waktu yang tidak jelas atau sudah lewat ditanyakan ulang.
+// taskKnown memastikan nama tugas yang disebut user memang ada di data: jadwal atau tugas terlewat.
+// Nama yang tidak ada di data tidak boleh dicatat sebagai tugas terlewat.
+func taskKnown(name string, cands []candidate, recent []string) bool {
+	n := strings.ToLower(strings.TrimSpace(name))
+	if n == "" {
+		return false
+	}
+	for _, c := range cands {
+		t := strings.ToLower(c.title)
+		if strings.Contains(t, n) || strings.Contains(n, t) {
+			return true
+		}
+	}
+	for _, r := range recent {
+		if strings.Contains(strings.ToLower(r), n) {
+			return true
+		}
+	}
+	return false
+}
 
 // GetDashboard mengembalikan ringkasan untuk panel dashboard. Tidak memakai Groq.
 func (a *App) GetDashboard() (DashboardView, error) {
@@ -226,6 +179,14 @@ func (a *App) GetDashboard() (DashboardView, error) {
 	a.mu.Unlock()
 	if db == nil {
 		return DashboardView{}, errors.New("database belum siap")
+	}
+
+	left := map[string]int{}
+	a.mu.Lock()
+	judge := a.judge
+	a.mu.Unlock()
+	if judge != nil {
+		left = judge.Remaining()
 	}
 
 	stats, err := memory.LoadDashboard(db, time.Now())
@@ -238,6 +199,8 @@ func (a *App) GetDashboard() (DashboardView, error) {
 		Best:       stats.Best,
 		MissedWeek: stats.MissedWeek,
 		Recent:     stats.Recent,
+		ChatLeft:   left[llm.PoolChat],
+		JudgeLeft:  left[llm.PoolJudge],
 	}, nil
 }
 

@@ -1,77 +1,49 @@
 package main
 
 import (
+	"strings"
 	"testing"
 	"time"
+
+	"capri-test/internal/llm"
 )
 
-func TestLooksLikeQuery(t *testing.T) {
-	yes := []string{
-		"ok what our task for tomorrow and wednesday",
-		"ok what my task for tomorrow",
-		"apa tugas besok",
-		"is my schedule free today",
+func TestSanitizeLeadStripsDigitsAndLongText(t *testing.T) {
+	if got := sanitizeLead("You have 3 things today"); got != "Here's what I've got." {
+		t.Errorf("kalimat berangka harus diganti, dapat %q", got)
 	}
-	no := []string{
-		"i forgot my task this morning",
-		"besok jam 9 jadwalkan rapat",
-		"hapus capri test besok",
-		"capri hello",
+	if got := sanitizeLead("  Looks  like a busy  day, choom.  "); got != "Looks like a busy day, choom." {
+		t.Errorf("spasi harus dirapikan, dapat %q", got)
 	}
-	for _, s := range yes {
-		if !looksLikeQuery(s) {
-			t.Errorf("harus dianggap pertanyaan jadwal: %q", s)
-		}
-	}
-	for _, s := range no {
-		if looksLikeQuery(s) {
-			t.Errorf("tidak boleh dianggap pertanyaan jadwal: %q", s)
-		}
+	if got := sanitizeLead(strings.Repeat("a ", 100)); got != "Here's what I've got." {
+		t.Error("kalimat terlalu panjang harus diganti")
 	}
 }
 
-func TestDayRanges(t *testing.T) {
-	loc := time.FixedZone("WIB", 7*3600)
-	now := time.Date(2026, 12, 28, 10, 0, 0, 0, loc)
-	cases := []struct {
-		text string
-		days []int
-	}{
-		{"besok jam 9", []int{29}},
-		{"rabu sore", []int{30}},
-		{"ok what our task for tomorrow and wednesday", []int{29, 30}},
-		{"lusa", []int{30}},
-		{"day after tomorrow", []int{30}},
-		{"ada apa hari ini", []int{28}},
-		{"ada apa", []int{28}},
+func TestRenderListFromData(t *testing.T) {
+	base := time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC)
+	got := renderList([]candidate{
+		{title: "Standup", start: base, end: base.Add(time.Hour), source: "Google"},
+		{title: "Tes", start: base.Add(2 * time.Hour), end: base.Add(3 * time.Hour), source: "local"},
+	})
+	if !strings.Contains(got, "Standup") || !strings.Contains(got, "[local]") {
+		t.Errorf("daftar tidak sesuai data: %q", got)
 	}
-	for _, c := range cases {
-		got := dayRanges(c.text, now)
-		if len(got) != len(c.days) {
-			t.Errorf("%q: dapat %d rentang, ingin %d", c.text, len(got), len(c.days))
-			continue
-		}
-		for i, d := range c.days {
-			if got[i].from.Day() != d {
-				t.Errorf("%q: rentang %d mulai tanggal %d, ingin %d", c.text, i, got[i].from.Day(), d)
-			}
-		}
-	}
-
-	week := dayRanges("minggu ini", now)
-	if len(week) != 1 || week[0].to.Sub(week[0].from) != 7*24*time.Hour {
-		t.Errorf("minggu ini harus 7 hari, dapat %+v", week)
+	if renderList(nil) != "Nothing scheduled." {
+		t.Error("daftar kosong harus berbunyi tidak ada jadwal")
 	}
 }
 
-func TestGenericTarget(t *testing.T) {
-	for _, s := range []string{"task", "My Tasks", "tugas saya"} {
-		if !isGenericTarget(s) {
-			t.Errorf("%q harus dianggap generik", s)
-		}
+func TestParseRangeDefaultsAndCap(t *testing.T) {
+	now := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
+
+	from, to := parseRange(llm.TalkResult{}, now)
+	if from.Day() != 28 || to.Sub(from) != 24*time.Hour {
+		t.Errorf("default harus hari ini, dapat %v..%v", from, to)
 	}
-	if isGenericTarget("projek") {
-		t.Error("projek bukan kata generik")
+
+	_, to = parseRange(llm.TalkResult{From: "2026-12-28T00:00:00Z", To: "2030-01-01T00:00:00Z"}, now)
+	if to.Sub(time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)) > maxRangeDays*24*time.Hour {
+		t.Error("rentang harus dibatasi maxRangeDays")
 	}
 }
-

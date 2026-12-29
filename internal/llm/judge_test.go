@@ -145,7 +145,8 @@ func TestJudgeDailyLimitBlocksWithoutCalling(t *testing.T) {
 	srv := fakeServer(t, http.StatusOK,
 		`{"valid":false,"reason_type":"invalid","response":"Oke."}`, &hits)
 	c := testClient(t, srv.URL)
-	c.dayLimit = 1
+	poolLimits[PoolJudge] = 1
+	defer func() { poolLimits[PoolJudge] = 30 }()
 
 	if _, err := c.Judge(context.Background(), JudgeInput{Task: "a", Reason: "1", Mood: "netral"}); err != nil {
 		t.Fatal(err)

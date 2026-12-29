@@ -12,7 +12,7 @@ import (
 
 // chatJSONMessages seperti chatJSON, tetapi menerima seluruh riwayat percakapan.
 func (c *Client) chatJSONMessages(ctx context.Context, msgs []chatMessage) (string, error) {
-	if err := c.reserve(ctx); err != nil {
+	if err := c.reserve(ctx, PoolChat); err != nil {
 		return "", err
 	}
 

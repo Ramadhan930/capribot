@@ -22,7 +22,7 @@ type JudgeInput struct {
 	Task   string
 	Reason string
 	Mood   string // mood saat ini dari state machine persona
-	Lang   string // bahasa respons: "id" (default) atau "en"
+	Lang   string // "auto" (default: ikut bahasa user), "id", atau "en"
 }
 
 // Verdict adalah hasil penilaian. Valid selalu konsisten dengan ReasonType.
@@ -53,7 +53,7 @@ Balas HANYA JSON tanpa teks lain, dengan bentuk:
 // Judge menilai alasan user. Hasil disimpan di cache untuk input yang sama.
 func (c *Client) Judge(ctx context.Context, in JudgeInput) (Verdict, error) {
 	if in.Lang == "" {
-		in.Lang = "id"
+		in.Lang = "auto"
 	}
 	key := cacheKey(in)
 
@@ -69,10 +69,13 @@ func (c *Client) Judge(ctx context.Context, in JudgeInput) (Verdict, error) {
 		in.Mood, in.Task, in.Reason,
 	)
 
-	if in.Lang == "en" {
+	switch in.Lang {
+	case "en":
 		user += "\nWrite the \"response\" field in English."
-	} else {
+	case "id":
 		user += "\nWrite the \"response\" field in Indonesian."
+	default:
+		user += "\nWrite the \"response\" field in the same language as the user's reason."
 	}
 
 	raw, err := c.chatJSON(ctx, judgeSystem, user)

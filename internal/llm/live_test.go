@@ -12,6 +12,9 @@ func TestLiveJudge(t *testing.T) {
 	if key == "" {
 		t.Skip("GROQ_API_KEY tidak diset")
 	}
+	if os.Getenv("CAPRI_LIVE") != "1" {
+		t.Skip("set CAPRI_LIVE=1 untuk menjalankan tes ini (memakai kuota Groq)")
+	}
 	model := os.Getenv("CAPRI_MODEL")
 	if model == "" {
 		model = "openai/gpt-oss-20b"

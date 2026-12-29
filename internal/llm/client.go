@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"sync"
 	"time"
 )
@@ -15,28 +16,40 @@ import (
 const (
 	defaultEndpoint  = "https://api.groq.com/openai/v1/chat/completions"
 	defaultMinGap    = 6 * time.Second // 10 RPM berarti satu request tiap 6 detik
-	defaultDayLimit  = 90              // di bawah 100 RPD, sisakan ruang
 	cacheLimit       = 200
 	maxResponseBytes = 1 << 20
 )
 
-// ErrRateLimited dikembalikan saat kuota lokal harian sudah habis.
+// Pool kuota harian. Chat dan penilaian alasan dihitung terpisah, supaya chat yang panjang
+// tidak menghabiskan jatah penilaian tugas terlewat. Totalnya di bawah limit Groq (100/hari).
+const (
+	PoolChat  = "chat"
+	PoolJudge = "judge"
+)
+
+// poolLimits adalah batas harian lokal per pool. Ubah angka di sini untuk menyesuaikan.
+var poolLimits = map[string]int{
+	PoolChat:  60,
+	PoolJudge: 30,
+}
+
+// ErrRateLimited dikembalikan saat kuota lokal harian untuk satu pool sudah habis.
 var ErrRateLimited = errors.New("llm: kuota lokal harian habis")
 
-// Client memanggil Groq Chat dengan throttling, batas harian, dan cache.
+// Client memanggil Groq Chat dengan throttling, batas harian per pool, dan cache.
 type Client struct {
 	apiKey   string
 	model    string
 	endpoint string
 	http     *http.Client
 
-	mu       sync.Mutex
-	minGap   time.Duration
-	lastCall time.Time
-	dayStart time.Time
-	dayCount int
-	dayLimit int
-	cache    map[string]Verdict
+	mu        sync.Mutex
+	minGap    time.Duration
+	lastCall  time.Time
+	dayKey    string         // tanggal lokal (YYYY-MM-DD) dari hitungan yang sedang dipakai
+	counts    map[string]int // pemakaian hari ini per pool
+	quotaPath string         // file penghitung, kosong berarti tidak disimpan
+	cache     map[string]Verdict
 }
 
 // NewClient membuat client dengan default untuk free tier Groq.
@@ -53,7 +66,7 @@ func NewClient(apiKey, model string) (*Client, error) {
 		endpoint: defaultEndpoint,
 		http:     &http.Client{Timeout: 20 * time.Second},
 		minGap:   defaultMinGap,
-		dayLimit: defaultDayLimit,
+		counts:   make(map[string]int),
 		cache:    make(map[string]Verdict),
 	}, nil
 }
@@ -79,20 +92,20 @@ type chatResponse struct {
 	} `json:"choices"`
 }
 
-// reserve memesan satu slot request. Ia menunggu jika terlalu cepat
-// dan menolak jika kuota harian lokal habis.
-func (c *Client) reserve(ctx context.Context) error {
+// reserve memesan satu slot request dari pool tertentu. Menunggu jika terlalu cepat,
+// dan menolak jika kuota harian pool itu sudah habis.
+func (c *Client) reserve(ctx context.Context, pool string) error {
 	c.mu.Lock()
 	now := time.Now()
-	if now.Sub(c.dayStart) >= 24*time.Hour {
-		c.dayStart = now
-		c.dayCount = 0
+	if now.Format("2006-01-02") != c.dayKey {
+		c.loadQuotaLocked(now)
 	}
-	if c.dayCount >= c.dayLimit {
+	if c.counts[pool] >= poolLimits[pool] {
 		c.mu.Unlock()
-		return ErrRateLimited
+		return fmt.Errorf("%w (%s)", ErrRateLimited, pool)
 	}
-	c.dayCount++
+	c.counts[pool]++
+	c.saveQuotaLocked()
 	start := c.lastCall.Add(c.minGap)
 	if start.Before(now) {
 		start = now
@@ -114,9 +127,9 @@ func (c *Client) reserve(ctx context.Context) error {
 	}
 }
 
-// chatJSON mengirim satu pesan system dan user, lalu mengembalikan isi jawaban mentah.
+// chatJSON mengirim satu pesan system dan user untuk penilaian alasan (pool judge).
 func (c *Client) chatJSON(ctx context.Context, system, user string) (string, error) {
-	if err := c.reserve(ctx); err != nil {
+	if err := c.reserve(ctx, PoolJudge); err != nil {
 		return "", err
 	}
 
@@ -169,4 +182,74 @@ func (c *Client) chatJSON(ctx context.Context, system, user string) (string, err
 		return "", errors.New("llm: respons kosong")
 	}
 	return cr.Choices[0].Message.Content, nil
+}
+
+// quotaFile adalah bentuk penghitung di disk. Count hanya dibaca untuk format lama.
+type quotaFile struct {
+	Date   string         `json:"date"`
+	Counts map[string]int `json:"counts"`
+	Count  int            `json:"count,omitempty"`
+}
+
+// SetQuotaFile membuat penghitung harian bertahan saat aplikasi dibuka ulang.
+func (c *Client) SetQuotaFile(path string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.quotaPath = path
+	c.loadQuotaLocked(time.Now())
+}
+
+// loadQuotaLocked memuat hitungan untuk tanggal hari ini. Dipanggil dengan c.mu terkunci.
+func (c *Client) loadQuotaLocked(now time.Time) {
+	today := now.Format("2006-01-02")
+	c.dayKey = today
+	c.counts = make(map[string]int)
+	if c.quotaPath == "" {
+		return
+	}
+	data, err := os.ReadFile(c.quotaPath)
+	if err != nil {
+		return
+	}
+	var q quotaFile
+	if json.Unmarshal(data, &q) != nil || q.Date != today {
+		return
+	}
+	for pool, n := range q.Counts {
+		c.counts[pool] = n
+	}
+	if q.Count > 0 && len(q.Counts) == 0 {
+		c.counts[PoolChat] = q.Count // format lama dianggap pemakaian chat
+	}
+}
+
+// saveQuotaLocked menulis hitungan hari ini ke file. Dipanggil dengan c.mu terkunci.
+func (c *Client) saveQuotaLocked() {
+	if c.quotaPath == "" {
+		return
+	}
+	data, err := json.Marshal(quotaFile{Date: c.dayKey, Counts: c.counts})
+	if err != nil {
+		return
+	}
+	_ = os.WriteFile(c.quotaPath, data, 0o600)
+}
+
+// Remaining mengembalikan sisa kuota lokal hari ini untuk setiap pool.
+func (c *Client) Remaining() map[string]int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := time.Now()
+	if now.Format("2006-01-02") != c.dayKey {
+		c.loadQuotaLocked(now)
+	}
+	out := make(map[string]int, len(poolLimits))
+	for pool, limit := range poolLimits {
+		left := limit - c.counts[pool]
+		if left < 0 {
+			left = 0
+		}
+		out[pool] = left
+	}
+	return out
 }

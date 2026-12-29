@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,29 +20,12 @@ import (
 )
 
 const (
-	manageWindow = 7 * 24 * time.Hour // jangkauan pencarian event
-	confirmTTL   = 5 * time.Minute    // waktu menunggu jawaban yes/no
+	manageWindow = 7 * 24 * time.Hour // jangkauan jadwal yang dilihat model
+	confirmTTL   = 5 * time.Minute    // batas waktu menunggu yes/no
+	upcomingTTL  = 30 * time.Second   // cache daftar jadwal agar tidak memanggil Google tiap pesan
 )
 
-// Kata yang menandakan user ingin mengubah atau menghapus jadwal yang sudah ada.
-var manageWords = []string{
-	"hapus", "hapuskan", "delete", "remove", "batalkan", "cancel",
-	"reschedule", "geser", "pindahkan", "pindah", "undur", "majukan",
-	"mundurkan", "ubah jadwal", "ganti jam", "ubah jam", "ganti waktu", "move",
-}
-
-var yesWords = map[string]bool{
-	"yes": true, "y": true, "ya": true, "iya": true, "yup": true, "ok": true,
-	"oke": true, "okay": true, "sure": true, "confirm": true, "setuju": true,
-	"boleh": true, "lanjut": true,
-}
-
-var noWords = map[string]bool{
-	"no": true, "n": true, "tidak": true, "gak": true, "ga": true, "nggak": true,
-	"enggak": true, "batal": true, "cancel": true, "jangan": true,
-}
-
-// pendingAction adalah perubahan yang menunggu persetujuan user.
+// pendingAction adalah perubahan kalender yang menunggu persetujuan user.
 type pendingAction struct {
 	kind     string // "cancel" atau "reschedule"
 	eventID  string // ID Google, atau "local-N" untuk jadwal lokal
@@ -49,6 +33,10 @@ type pendingAction struct {
 	oldStart time.Time
 	newStart time.Time
 	newEnd   time.Time
+	desc     string // ringkasan untuk konteks model
+	task     string // untuk kind "log"
+	reason   string // untuk kind "log"
+	mood     string // untuk kind "log"
 	expires  time.Time
 }
 
@@ -85,26 +73,16 @@ func (b *actionBook) clear() {
 	b.p = nil
 }
 
-// candidate adalah satu event dari Google Calendar atau jadwal lokal.
+// candidate adalah satu jadwal dari Google Calendar atau dari penyimpanan lokal.
 type candidate struct {
-	id    string
-	title string
-	start time.Time
-	end   time.Time
+	id     string
+	title  string
+	start  time.Time
+	end    time.Time
+	source string // "Google" atau "local"
 }
 
-func looksLikeManage(text string) bool {
-	return containsAny(strings.ToLower(text), manageWords)
-}
-
-func normWord(s string) string {
-	return strings.Trim(strings.ToLower(strings.TrimSpace(s)), ".!?,")
-}
-
-func isYes(text string) bool { return yesWords[normWord(text)] }
-func isNo(text string) bool  { return noWords[normWord(text)] }
-
-// overlaps melaporkan apakah dua rentang waktu bertabrakan. Jadwal yang hanya bersentuhan tidak dihitung.
+// overlaps melaporkan apakah dua rentang waktu bertabrakan. Yang hanya bersentuhan tidak dihitung.
 func overlaps(aStart, aEnd, bStart, bEnd time.Time) bool {
 	return aStart.Before(bEnd) && bStart.Before(aEnd)
 }
@@ -118,6 +96,13 @@ func askView(text string) TalkView {
 }
 
 func (a *App) manageError(err error) TalkView {
+	if errors.Is(err, llm.ErrRateLimited) {
+		return TalkView{
+			Reply:      "I'm out of requests for today, choom. Try again tomorrow.",
+			Expression: "annoyed",
+			Intent:     llm.IntentChat,
+		}
+	}
 	fmt.Fprintln(os.Stderr, "capri: ubah jadwal:", err)
 	return TalkView{
 		Reply:      "I couldn't reach your calendar just now, so I didn't change anything.",
@@ -144,7 +129,7 @@ func (a *App) googleService() (*gcal.Service, error) {
 	return calendar.Service(a.ctx, cfg, tokenPath)
 }
 
-// eventsBetween mengambil semua event dalam rentang waktu, dari Google dan dari jadwal lokal.
+// eventsBetween mengambil jadwal dalam rentang dari Google dan dari penyimpanan lokal.
 // Kalau Google gagal, jadwal lokal tetap dipakai.
 func (a *App) eventsBetween(from, to time.Time) []candidate {
 	var out []candidate
@@ -153,13 +138,13 @@ func (a *App) eventsBetween(from, to time.Time) []candidate {
 	switch {
 	case err == nil:
 		ctx, cancel := context.WithTimeout(a.ctx, 60*time.Second)
-		defer cancel()
 		evs, ferr := calendar.FetchEvents(ctx, svc, from, to)
+		cancel()
 		if ferr != nil {
 			fmt.Fprintln(os.Stderr, "capri: cari event google:", ferr)
 		}
 		for _, e := range evs {
-			out = append(out, candidate{id: e.ID, title: e.Title, start: e.Start, end: e.End})
+			out = append(out, candidate{id: e.ID, title: e.Title, start: e.Start, end: e.End, source: "Google"})
 		}
 	case errors.Is(err, errNotConnected):
 	default:
@@ -176,36 +161,18 @@ func (a *App) eventsBetween(from, to time.Time) []candidate {
 		}
 		for _, it := range items {
 			out = append(out, candidate{
-				id:    fmt.Sprintf("local-%d", it.ID),
-				title: it.Title,
-				start: it.Start,
-				end:   it.End,
+				id:     fmt.Sprintf("local-%d", it.ID),
+				title:  it.Title,
+				start:  it.Start,
+				end:    it.End,
+				source: "local",
 			})
 		}
 	}
 	return out
 }
 
-// findEvents mencari event yang judulnya mengandung target dalam jangkauan pencarian.
-func (a *App) findEvents(target string) []candidate {
-	want := strings.ToLower(strings.TrimSpace(target))
-	if isGenericTarget(want) {
-		return nil
-	}
-	if want == "" {
-		return nil
-	}
-	now := time.Now()
-	var out []candidate
-	for _, c := range a.eventsBetween(now, now.Add(manageWindow)) {
-		if strings.Contains(strings.ToLower(c.title), want) {
-			out = append(out, c)
-		}
-	}
-	return out
-}
-
-// conflictsFor mengembalikan event lain yang bertabrakan dengan rentang start..end.
+// conflictsFor mengembalikan jadwal lain yang bertabrakan dengan rentang start..end.
 func (a *App) conflictsFor(start, end time.Time, excludeID string) []string {
 	var out []string
 	for _, c := range a.eventsBetween(start, end) {
@@ -219,118 +186,87 @@ func (a *App) conflictsFor(start, end time.Time, excludeID string) []string {
 	return out
 }
 
-func listCandidates(cs []candidate) string {
-	parts := make([]string, 0, len(cs))
-	for _, c := range cs {
-		parts = append(parts, fmt.Sprintf("\"%s\" (%s)", c.title, fmtWhen(c.start)))
-	}
-	return strings.Join(parts, ", ")
+var upcomingCache struct {
+	mu    sync.Mutex
+	at    time.Time
+	items []candidate
 }
 
-// manageFromText membaca permintaan hapus atau geser. ok false berarti bukan perubahan jadwal.
-func (a *App) manageFromText(text string) (TalkView, bool) {
-	a.mu.Lock()
-	judge := a.judge
-	a.mu.Unlock()
-	if judge == nil {
-		return TalkView{}, false
+// upcoming mengembalikan jadwal 7 hari ke depan, diurutkan. Nomor urutan inilah yang
+// dilihat model, jadi target perubahan selalu merujuk ke daftar yang sama dengan yang diberikan.
+func (a *App) upcoming() []candidate {
+	upcomingCache.mu.Lock()
+	defer upcomingCache.mu.Unlock()
+	if !upcomingCache.at.IsZero() && time.Since(upcomingCache.at) < upcomingTTL {
+		return upcomingCache.items
 	}
-
-	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
-	defer cancel()
-	d, err := judge.ExtractManage(ctx, text, time.Now().Format(time.RFC3339))
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "capri: ekstrak ubah jadwal:", err)
-		return TalkView{}, false
-	}
-	switch d.Action {
-	case "cancel":
-		return a.prepareCancel(d.Target), true
-	case "reschedule":
-		return a.prepareReschedule(d), true
-	}
-	return TalkView{}, false
-}
-
-func (a *App) prepareCancel(target string) TalkView {
-	if strings.TrimSpace(target) == "" {
-		return askView("Which event should I delete?")
-	}
-	matches := a.findEvents(target)
-	if len(matches) == 0 {
-		return askView(fmt.Sprintf("I couldn't find \"%s\" in the next 7 days. Which event do you mean?", target))
-	}
-	if len(matches) > 1 {
-		return askView(fmt.Sprintf("More than one match: %s. Which one should I delete? Tell me the time.", listCandidates(matches)))
-	}
-
-	c := matches[0]
-	actions.set(pendingAction{kind: "cancel", eventID: c.id, title: c.title, oldStart: c.start})
-	return askView(fmt.Sprintf("Delete \"%s\" on %s? Reply yes to confirm, or no to keep it.", c.title, fmtWhen(c.start)))
-}
-
-func (a *App) prepareReschedule(d llm.ManageDraft) TalkView {
 	now := time.Now()
-	if strings.TrimSpace(d.Target) == "" {
-		return askView("Which event should I move?")
+	items := a.eventsBetween(now, now.Add(manageWindow))
+	sort.Slice(items, func(i, j int) bool { return items[i].start.Before(items[j].start) })
+	upcomingCache.at = now
+	upcomingCache.items = items
+	return items
+}
+
+// invalidateUpcoming dipanggil setelah jadwal berubah agar pesan berikutnya membaca data baru.
+func invalidateUpcoming() {
+	upcomingCache.mu.Lock()
+	defer upcomingCache.mu.Unlock()
+	upcomingCache.at = time.Time{}
+}
+
+// prepareChange menyiapkan perubahan jadwal dan meminta persetujuan. Tidak mengubah apa pun.
+// Target adalah nomor dari daftar; kalau tidak valid, Capri bertanya ulang.
+func (a *App) prepareChange(res llm.TalkResult, cands []candidate) TalkView {
+	if res.Target < 1 || res.Target > len(cands) {
+		if len(cands) == 0 {
+			return askView("I don't see anything on your calendar in the next 7 days.")
+		}
+		return askView("Which one do you mean?\n" + renderList(cands))
 	}
-	start, err := time.Parse(time.RFC3339, d.Start)
-	if err != nil || !start.After(now) {
-		return askView("What's the new time? Give me a date and hour, like \"tomorrow 15:00\".")
+	c := cands[res.Target-1]
+
+	if res.Intent == llm.IntentCancel {
+		actions.set(pendingAction{
+			kind: "cancel", eventID: c.id, title: c.title, oldStart: c.start,
+			desc: fmt.Sprintf("delete \"%s\" on %s", c.title, fmtWhen(c.start)),
+		})
+		return askView(fmt.Sprintf("Delete \"%s\" on %s? Reply yes or no.", c.title, fmtWhen(c.start)))
 	}
 
-	matches := a.findEvents(d.Target)
-	if len(matches) == 0 {
-		return askView(fmt.Sprintf("I couldn't find \"%s\" in the next 7 days. Which event do you mean?", d.Target))
+	start, err := time.Parse(time.RFC3339, res.Start)
+	if err != nil || !start.After(time.Now()) {
+		return askView("What's the new time? Give me a day and an hour.")
 	}
-	if len(matches) > 1 {
-		return askView(fmt.Sprintf("More than one match: %s. Which one should I move?", listCandidates(matches)))
-	}
-
-	c := matches[0]
 	dur := c.end.Sub(c.start)
-	if d.DurationMin > 0 {
-		dur = time.Duration(d.DurationMin) * time.Minute
+	if res.DurationMin > 0 {
+		dur = time.Duration(res.DurationMin) * time.Minute
 	}
 	newEnd := start.Add(dur)
 	clashes := a.conflictsFor(start, newEnd, c.id)
 
 	actions.set(pendingAction{
-		kind: "reschedule", eventID: c.id, title: c.title,
-		oldStart: c.start, newStart: start, newEnd: newEnd,
+		kind: "reschedule", eventID: c.id, title: c.title, oldStart: c.start,
+		newStart: start, newEnd: newEnd,
+		desc: fmt.Sprintf("move \"%s\" to %s", c.title, fmtWhen(start)),
 	})
-
 	if len(clashes) > 0 {
 		return askView(fmt.Sprintf(
 			"Heads up: moving \"%s\" to %s clashes with %s. Still move it? Reply yes or no.",
 			c.title, fmtWhen(start), strings.Join(clashes, ", ")))
 	}
-	return askView(fmt.Sprintf(
-		"Move \"%s\" from %s to %s? Reply yes to confirm, or no to keep it.",
+	return askView(fmt.Sprintf("Move \"%s\" from %s to %s? Reply yes or no.",
 		c.title, fmtWhen(c.start), fmtWhen(start)))
 }
 
-// handleConfirmation menangani jawaban yes/no untuk perubahan yang menunggu.
-// ok false berarti pesan ini bukan jawaban dan diteruskan ke alur chat biasa.
-func (a *App) handleConfirmation(text string) (TalkView, bool) {
-	p, ok := actions.peek()
-	if !ok {
-		return TalkView{}, false
-	}
-	switch {
-	case isYes(text):
-		actions.clear()
-		return a.execute(p), true
-	case isNo(text):
-		actions.clear()
-		return askView("Okay, I left it as it is."), true
-	}
-	actions.clear()
-	return TalkView{}, false
-}
-
-// execute benar-benar mengubah kalender atau database, setelah user setuju.
+// execute benar-benar mengubah kalender atau database, hanya setelah user menyetujui.
 func (a *App) execute(p pendingAction) TalkView {
+	if p.kind == "log" {
+		return a.finishLog(p)
+	}
+	if p.kind == "create" {
+		return a.finishCreate(p)
+	}
 	ctx, cancel := context.WithTimeout(a.ctx, 60*time.Second)
 	defer cancel()
 
@@ -366,6 +302,7 @@ func (a *App) execute(p pendingAction) TalkView {
 		return a.manageError(err)
 	}
 
+	invalidateUpcoming()
 	key := calendar.Key(calendar.Event{ID: p.eventID, Start: p.oldStart})
 	nags.remove(key)
 	pending.clearKey(key)
@@ -384,4 +321,65 @@ func (a *App) execute(p pendingAction) TalkView {
 		Intent:     llm.IntentSchedule,
 		Action:     fmt.Sprintf("Rescheduled: %s, %s", p.title, fmtWhen(p.newStart)),
 	}
+}
+
+// finishLog mencatat tugas terlewat setelah user menyetujui. Satu-satunya jalur penulisan missed dari chat.
+func (a *App) finishLog(p pendingAction) TalkView {
+	r, err := a.SubmitReason("", p.task, p.reason, replyLang)
+	if err != nil {
+		return a.manageError(err)
+	}
+	return TalkView{
+		Reply:      tidyReply(r.Response),
+		Expression: exprFor(p.mood),
+		Intent:     llm.IntentMissed,
+		Action:     outcomeAction(r.Valid),
+		Mood:       r.Mood,
+	}
+}
+
+// prepareCreate memeriksa bentrok sebelum menambah jadwal baru. Tanpa bentrok, jadwal langsung dibuat.
+// Dengan bentrok, Capri menyebut jadwal yang bertabrakan dan menunggu persetujuan.
+func (a *App) prepareCreate(res llm.TalkResult) (TalkView, error) {
+	start, err := time.Parse(time.RFC3339, res.Start)
+	if err != nil || !start.After(time.Now()) {
+		return a.handleSchedule(res)
+	}
+	dur := res.DurationMin
+	if dur <= 0 || dur > 24*60 {
+		dur = 60
+	}
+	end := start.Add(time.Duration(dur) * time.Minute)
+
+	clashes := a.conflictsFor(start, end, "")
+	if len(clashes) == 0 {
+		return a.handleSchedule(res)
+	}
+
+	title := trimRunes(res.Title, maxTitleLen)
+	if title == "" {
+		title = "Untitled"
+	}
+	actions.set(pendingAction{
+		kind: "create", title: title, newStart: start, newEnd: end, mood: res.Mood,
+		desc: fmt.Sprintf("add \"%s\" on %s", title, fmtWhen(start)),
+	})
+	return askView(fmt.Sprintf("Heads up: \"%s\" on %s clashes with %s. Still add it? Reply yes or no.",
+		title, fmtWhen(start), strings.Join(clashes, ", "))), nil
+}
+
+// finishCreate menambah jadwal setelah user menyetujui walaupun ada bentrok.
+func (a *App) finishCreate(p pendingAction) TalkView {
+	invalidateUpcoming()
+	view, err := a.handleSchedule(llm.TalkResult{
+		Intent:      llm.IntentCreate,
+		Mood:        p.mood,
+		Title:       p.title,
+		Start:       p.newStart.Format(time.RFC3339),
+		DurationMin: int(p.newEnd.Sub(p.newStart) / time.Minute),
+	})
+	if err != nil {
+		return a.manageError(err)
+	}
+	return view
 }

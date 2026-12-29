@@ -81,6 +81,8 @@ func (a *App) startup(ctx context.Context) {
 		return
 	}
 
+	client.SetQuotaFile(filepath.Join(dir, "groq_quota.json"))
+
 	mic, err := stt.NewClient(apiKey)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "capri: stt:", err)

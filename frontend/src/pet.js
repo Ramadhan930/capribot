@@ -1,4 +1,3 @@
-import { togglePanel } from './panel.js'
 // Wajah Capri memakai sprite dari Figma. Tidak memanggil LLM, jadi tidak memakai kuota Groq.
 import happy from './assets/sprites/happy.png'
 import happyTalk from './assets/sprites/happy_talk.png'
@@ -15,14 +14,12 @@ import surprised from './assets/sprites/surprised.png'
 import surprisedTalk from './assets/sprites/surprised_talk.png'
 import disappointed from './assets/sprites/disappointed.png'
 import disappointedTalk from './assets/sprites/disappointed_talk.png'
-import micropon from './assets/sprites/micropon.png'
 import glitchSprite from './assets/sprites/glitch.png'
 
 const pet = document.getElementById('pet')
 const face = document.getElementById('face')
 const bubble = document.getElementById('bubble')
 
-// Sprite per ekspresi.
 const EXPRESSIONS = {
   happy: { base: happy, talk: happyTalk },
   neutral: { base: neutral, talk: neutralTalk },
@@ -62,32 +59,27 @@ let angryTimer = null
 let expressionTimer = null
 let walkTimer = null
 let expression = null
+let forced = null // ekspresi tetap untuk layar tertentu, mengalahkan mood
 let currentMood = 'netral'
 let talking = false
 
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)]
 
-// Badge mikrofon untuk status mendengarkan.
-pet.style.position = 'relative'
-const micBadge = document.createElement('img')
-micBadge.src = micropon
-micBadge.alt = ''
-micBadge.style.cssText = 'position:absolute; top:4px; right:4px; width:40px; display:none; pointer-events:none;'
-pet.appendChild(micBadge)
-
 // Memilih sprite: ekspresi sementara lebih dulu, lalu mood. Tidak menimpa glitch yang sedang tampil.
 function render() {
   if (pet.classList.contains('glitch-fx')) return
-  const key = expression || MOOD_EXPR[currentMood] || 'neutral'
+  const key = forced || expression || MOOD_EXPR[currentMood] || 'neutral'
   const set = EXPRESSIONS[key] || EXPRESSIONS.neutral
   face.src = talking ? set.talk : set.base
 }
 
-export function setListening(on) {
-  micBadge.style.display = on ? 'block' : 'none'
+// Ekspresi tetap untuk layar tertentu (mis. Connect). null mengembalikan ke mood.
+export function forceExpression(name) {
+  forced = EXPRESSIONS[name] ? name : null
+  render()
 }
 
-// Ekspresi sementara lalu kembali ke mood. Nama harus ada di EXPRESSIONS.
+// Ekspresi sementara, lalu kembali ke mood.
 export function setExpression(name, ms = 3000) {
   if (!EXPRESSIONS[name]) return
   expression = name
@@ -129,8 +121,7 @@ export function setMood(mood, animate = true) {
   scheduleAngryGlitch()
 }
 
-// Berpindah bertahap dari mood sekarang ke target, satu tingkat per langkah, dengan glitch di tiap langkah.
-// Dipakai saat user minta maaf supaya wajah berubah pelan-pelan: marah, kesal, sarkas, lalu netral.
+// Berpindah bertahap ke mood target, satu tingkat per langkah, dengan glitch di tiap langkah.
 export function walkToMood(target, stepMs = 1100) {
   clearTimeout(walkTimer)
   clearTimeout(expressionTimer)
@@ -195,10 +186,10 @@ export function startIdle() {
   scheduleTilt()
 }
 
-
-// Klik wajah: tampilkan atau sembunyikan chat.
+// Ketuk wajah: hanya reaksi kecil dan balon singkat. Tidak membuka layar apa pun.
 pet.addEventListener('click', () => {
   pet.classList.add('poked')
   setTimeout(() => pet.classList.remove('poked'), 400)
-  togglePanel()
+  const lines = POKE_LINES[currentMood] || POKE_LINES.netral
+  say(pick(lines), 4000)
 })
