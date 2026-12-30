@@ -3,6 +3,7 @@ import { GetDashboard, GetChatHistory, ConnectCalendar } from '../wailsjs/go/mai
 import { Quit } from '../wailsjs/runtime/runtime.js'
 import { errText } from './util.js'
 import { forceExpression } from './pet.js'
+import { loadSettings } from './settings.js'
 
 const menu = document.getElementById('menu')
 const menuBtn = document.getElementById('menu-btn')
@@ -131,6 +132,9 @@ export function initViews() {
       } else if (target === 'history') {
         show('history')
         loadHistory()
+      } else if (target === 'settings') {
+        show('settings')
+        loadSettings()
       } else if (target === 'connect') {
         show('connect')
       }

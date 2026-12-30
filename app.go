@@ -113,6 +113,7 @@ func (a *App) startup(ctx context.Context) {
 	a.stop = cancel
 	go a.tickLoop(tickCtx)
 	go a.pollLoop(ctx)
+	loadAppSettings()
 	a.startTelegram()
 }
 

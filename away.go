@@ -72,7 +72,7 @@ func (b *awayBook) mark(now time.Time) {
 
 // awayOn mengaktifkan mode keluar. until kosong berarti default 8 jam, dan batas maksimal 24 jam.
 func awayOn(until string, now time.Time) TalkView {
-	end := now.Add(awayDefaultHours * time.Hour)
+	end := now.Add(time.Duration(currentSettings().AwayHours) * time.Hour)
 	if t, err := time.Parse(time.RFC3339, until); err == nil {
 		end = t
 		if end.Before(now) {
@@ -154,6 +154,9 @@ func (a *App) awayTick(ctx context.Context, now time.Time) {
 
 // sendTelegram mengirim teks ke Telegram. Tidak memakai Groq.
 func (a *App) sendTelegram(ctx context.Context, text string) error {
+	if !currentSettings().TelegramEnabled {
+		return errors.New("telegram dimatikan di Settings")
+	}
 	if telegramClient == nil {
 		return errors.New("telegram belum dikonfigurasi")
 	}

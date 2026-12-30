@@ -61,6 +61,9 @@ func (a *App) telegramLoop(ctx context.Context, client *telegram.Client) {
 
 // handleTelegram memproses satu pesan dan mengirim balasannya ke Telegram.
 func (a *App) handleTelegram(ctx context.Context, client *telegram.Client, u telegram.Update) {
+	if !currentSettings().TelegramEnabled {
+		return
+	}
 	m := u.Message
 	if m == nil || m.Chat.ID != client.ChatID() {
 		return

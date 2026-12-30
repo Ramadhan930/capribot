@@ -16,6 +16,9 @@ type userConfig struct {
 
 // configDir adalah folder data Capri.
 func configDir() string {
+	if d := strings.TrimSpace(os.Getenv("CAPRI_HOME")); d != "" {
+		return d
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return ".capri"

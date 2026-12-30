@@ -42,10 +42,22 @@
         <button type="button" class="link" data-back>Back</button>
       </section>
 
+      <section id="settings" class="view hidden" data-view="settings" aria-label="Settings">
+        <h2 class="title">Settings</h2>
+        <div class="body">
+          <label class="row"><span>Start with Windows</span><input type="checkbox" id="set-autostart" /></label>
+          <label class="row"><span>Telegram check-ins</span><input type="checkbox" id="set-telegram" /></label>
+          <label class="row"><span>Away mode default (hours)</span><input type="number" id="set-hours" min="1" max="24" /></label>
+          <p id="set-status" class="hint"></p>
+        </div>
+        <button type="button" class="link" data-back>Back</button>
+      </section>
+
       <nav id="menu" class="hidden" aria-label="Menu">
         <button type="button" id="menu-close" class="icon-btn close" aria-label="Close menu">×</button>
         <button type="button" data-go="dashboard">Dashboard</button>
         <button type="button" data-go="history">History Chat</button>
+        <button type="button" data-go="settings">Settings</button>
         <button type="button" data-go="connect">Connect Capri</button>
         <button type="button" id="quit-btn">Quit Capri</button>
       </nav>

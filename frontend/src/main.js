@@ -3,6 +3,7 @@ import { EventsOn, WindowSetSize } from '../wailsjs/runtime/runtime.js'
 import micropon from './assets/sprites/micropon.png'
 import { setMood, say, startIdle, glitch, setExpression, walkToMood } from './pet.js'
 import { initViews } from './views.js'
+import { initSettings } from './settings.js'
 import { errText } from './util.js'
 
 // Ukuran jendela portrait seperti mockup. Tidak ada tombol ukuran lagi.
@@ -120,6 +121,7 @@ IsWindows().then((w) => {
 })
 WindowSetSize(WINDOW.w, WINDOW.h)
 initViews()
+initSettings()
 refreshMood()
 startIdle()
 input.focus()
