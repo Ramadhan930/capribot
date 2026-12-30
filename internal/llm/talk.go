@@ -21,6 +21,8 @@ const (
 	IntentConfirm  = "confirm"
 	IntentDeny     = "deny"
 	IntentReason   = "reason"
+	IntentAwayOn  = "away_on"
+	IntentAwayOff = "away_off"
 )
 
 var talkMoods = map[string]bool{
@@ -44,6 +46,8 @@ Pick exactly one action:
 - "cancel": the user wants an existing event from the list deleted. target = its number.
 - "missed": a NEW report that the user skipped or missed a task or event that was due. task = its name, which must match an item in the upcoming events or RECENT TASKS. reason = the reason they gave, or "" if none. Never use "missed" for a question about tasks.
 - For "missed" the reply may be empty: the system writes the follow-up question.
+- "away_on": the user says they are going out or leaving, optionally until a time. start = RFC3339 local time when they expect to be back, or "" if no time was given.
+- "away_off": the user says they are back or home.
 - "reason": the user is answering the PENDING question about why they missed a task. reason = their answer. Only valid when a reason question is PENDING.
 - "apology": the user apologizes to you for their behaviour.
 - "confirm": the user agrees to the PENDING confirmation. Only valid when a confirmation is PENDING.
@@ -173,7 +177,7 @@ func parseUnderstanding(raw string, events int) (TalkResult, error) {
 	r.Intent = strings.ToLower(strings.TrimSpace(r.Intent))
 	switch r.Intent {
 	case IntentChat, IntentQuery, IntentCreate, IntentMove, IntentCancel,
-		IntentMissed, IntentApology, IntentConfirm, IntentDeny, IntentReason:
+		IntentMissed, IntentApology, IntentConfirm, IntentDeny, IntentReason, IntentAwayOn, IntentAwayOff:
 	default:
 		r.Intent = IntentChat
 	}

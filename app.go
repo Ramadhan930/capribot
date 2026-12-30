@@ -68,7 +68,7 @@ func (a *App) startup(ctx context.Context) {
 		return
 	}
 
-	apiKey := os.Getenv("GROQ_API_KEY")
+	apiKey := loadAPIKey(dir)
 
 	model := os.Getenv("CAPRI_MODEL")
 	if model == "" {
@@ -113,6 +113,7 @@ func (a *App) startup(ctx context.Context) {
 	a.stop = cancel
 	go a.tickLoop(tickCtx)
 	go a.pollLoop(ctx)
+	a.startTelegram()
 }
 
 func (a *App) shutdown(ctx context.Context) {

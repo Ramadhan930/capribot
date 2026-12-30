@@ -37,21 +37,18 @@ func (a *App) Talk(text string) (TalkView, error) {
 	judge := a.judge
 	mood := string(a.mood.Mood)
 	a.mu.Unlock()
-	if judge == nil {
-		return TalkView{}, errors.New("layanan belum siap: cek GROQ_API_KEY dan log startup")
-	}
 
 	cands := a.upcoming()
-	res, err := a.understand(judge, text, mood, cands)
-	if err != nil {
-		if errors.Is(err, llm.ErrRateLimited) || strings.Contains(err.Error(), "status 429") {
-			return TalkView{
-				Reply:      "I'm out of requests for today, choom. Try again tomorrow.",
-				Expression: "annoyed",
-				Intent:     llm.IntentChat,
-			}, nil
+	var res llm.TalkResult
+	if judge == nil {
+		res = offlineRoute(text, cands)
+	} else {
+		var err error
+		res, err = a.understand(judge, text, mood, cands)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "capri: mode offline:", err)
+			res = offlineRoute(text, cands)
 		}
-		return TalkView{}, fmt.Errorf("balasan gagal: %w", err)
 	}
 
 	view := a.dispatch(res, cands)
@@ -183,6 +180,12 @@ func (a *App) dispatch(res llm.TalkResult, cands []candidate) TalkView {
 			return a.manageError(err)
 		}
 		return view
+
+	case llm.IntentAwayOn:
+		return awayOn(res.Start, time.Now())
+
+	case llm.IntentAwayOff:
+		return awayOff()
 
 	case llm.IntentApology:
 		view, err := a.handleApology(res)

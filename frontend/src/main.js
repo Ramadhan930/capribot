@@ -1,4 +1,4 @@
-import { Talk, GetMood, RecordAndTranscribe, LogLine } from '../wailsjs/go/main/App.js'
+import { Talk, GetMood, RecordAndTranscribe, LogLine, IsWindows } from '../wailsjs/go/main/App.js'
 import { EventsOn, WindowSetSize } from '../wailsjs/runtime/runtime.js'
 import micropon from './assets/sprites/micropon.png'
 import { setMood, say, startIdle, glitch, setExpression, walkToMood } from './pet.js'
@@ -112,6 +112,12 @@ micBtn.addEventListener('click', async () => {
   }
 })
 
+IsWindows().then((w) => {
+  if (w) {
+    micBtn.hidden = true
+    document.querySelector('[data-go="connect"]').hidden = true
+  }
+})
 WindowSetSize(WINDOW.w, WINDOW.h)
 initViews()
 refreshMood()

@@ -25,6 +25,41 @@ Asisten desktop pribadi dengan wajah dan kepribadian sarkas-tapi-peduli. Capri m
 ## Google Calendar (opsional)
 Tanpa Google, jadwal tetap disimpan lokal dan diingatkan. Untuk menghubungkan Google, buat proyek di Google Cloud, aktifkan Google Calendar API, buat OAuth client (Desktop app), lalu simpan file client secret sebagai `%USERPROFILE%\.capri\google_client.json`. Dari menu, pilih **Connect Capri**.
 
+## Telegram dan mode keluar (opsional)
+
+Capri bisa menghubungi kamu lewat Telegram. Kamu bisa membalas dari Telegram dengan cara yang sama seperti di aplikasi, misalnya menjawab `ya` atau `tidak` untuk konfirmasi jadwal, atau memberi alasan saat tugas terlewat.
+
+### Membuat bot Telegram
+1. Buka Telegram, cari **@BotFather**, lalu kirim `/newbot`.
+2. Ikuti langkahnya dan simpan **token** yang diberikan.
+3. Buka bot yang baru dibuat, tekan **Start**, lalu kirim satu pesan (misalnya `halo`).
+4. Buka `https://api.telegram.org/bot<TOKEN>/getUpdates` di browser. Cari angka di dalam `"chat":{"id":...}`. Itu chat id kamu. Jangan pakai angka di `"from"` karena itu id bot.
+
+Isi `config.json` di folder `%USERPROFILE%\.capri\`:
+```json
+{
+  "groq_api_key": "kunci_groq_kamu",
+  "telegram_token": "token_bot_kamu",
+  "telegram_chat_id": 123456789
+}
+```
+`telegram_chat_id` harus angka tanpa tanda kutip. Jangan bagikan token kepada siapa pun.
+
+### Mode keluar
+Kamu bisa menyalakan mode keluar dengan kalimat biasa, misalnya:
+- `aku keluar sampai jam 17`
+- `aku keluar` (tanpa jam: otomatis mati setelah 8 jam)
+
+Selama mode keluar aktif, Capri mengirim ke Telegram setiap 5 menit pertanyaan yang masih menunggu jawabanmu (konfirmasi jadwal atau alasan tugas terlewat), sampai 12 kali. Pengiriman berhenti setelah kamu menjawab. Matikan mode dengan `aku sudah pulang`, atau biarkan mati otomatis saat jamnya lewat.
+
+Mode ini membutuhkan laptop yang tetap menyala dan tidak sleep. Kalau laptop mati atau tertidur, tidak ada pesan yang terkirim.
+
+## Privasi
+- Pesan yang kamu tulis, baik di aplikasi maupun di Telegram, serta riwayat percakapan singkat, dikirim ke Groq untuk diproses. Rekaman suara dikirim ke Groq untuk transkripsi.
+- Pesan Telegram dan pengingat mode keluar dikirim melalui Telegram Bot API ke chat pemilik bot saja. Capri hanya memproses pesan dari chat id yang ada di `config.json`.
+- Data disimpan di komputermu, di `%USERPROFILE%\.capri\`: database, riwayat chat, token Google, `config.json`, dan penghitung kuota.
+- Pemegang token bot dapat mengirim dan menerima pesan atas nama bot itu, jadi simpan `config.json` dengan aman dan jangan commit ke repo.
+
 ## Kuota
 Setiap akun Groq gratis punya batas harian. Capri membagi jatahnya lokal: 60 untuk chat dan 30 untuk penilaian alasan. Sisanya terlihat di Dashboard. Kalau habis, Capri memberi tahu dan mencoba lagi besok. Setiap orang sebaiknya memakai kunci Groq sendiri.
 
