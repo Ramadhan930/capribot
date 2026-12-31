@@ -25,7 +25,7 @@ func FromGoogle(item *gcal.Event, loc *time.Location) (Event, bool) {
 	if title == "" {
 		title = "(tanpa judul)"
 	}
-	return Event{ID: item.Id, Title: title, Start: start, End: end}, true
+	return Event{ID: item.Id, Title: title, Start: start, End: end, AllDay: item.Start.DateTime == ""}, true
 }
 
 func parseWhen(d *gcal.EventDateTime, loc *time.Location) (time.Time, bool) {

@@ -5,10 +5,11 @@ import "time"
 // Event adalah bentuk internal dari satu item jadwal.
 // Dibuat terpisah dari tipe Google supaya logika dan test tidak bergantung pada API.
 type Event struct {
-	ID    string
-	Title string
-	Start time.Time
-	End   time.Time
+	ID     string
+	Title  string
+	Start  time.Time
+	End    time.Time
+	AllDay bool
 }
 
 // DefaultLeadTime adalah waktu pengingat sebelum jadwal dimulai.

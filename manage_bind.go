@@ -103,6 +103,14 @@ func (a *App) manageError(err error) TalkView {
 			Intent:     llm.IntentChat,
 		}
 	}
+	if errors.Is(err, errJudge) {
+		fmt.Fprintln(os.Stderr, "capri:", err)
+		return TalkView{
+			Reply:      "I couldn't judge that reason just now, so nothing was logged. Try again in a moment.",
+			Expression: "annoyed",
+			Intent:     llm.IntentChat,
+		}
+	}
 	fmt.Fprintln(os.Stderr, "capri: ubah jadwal:", err)
 	return TalkView{
 		Reply:      "I couldn't reach your calendar just now, so I didn't change anything.",
@@ -304,6 +312,7 @@ func (a *App) execute(p pendingAction) TalkView {
 
 	invalidateUpcoming()
 	key := calendar.Key(calendar.Event{ID: p.eventID, Start: p.oldStart})
+	reminders.Forget(key) // jangan tanya alasan untuk jadwal yang sudah dihapus atau digeser
 	nags.remove(key)
 	pending.clearKey(key)
 

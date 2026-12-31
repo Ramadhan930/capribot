@@ -53,3 +53,22 @@ func LogMissedTask(db *sql.DB, t MissedTask) error {
 	}
 	return tx.Commit()
 }
+
+// LogDoneTask mencatat tugas yang selesai tepat waktu.
+func LogDoneTask(db *sql.DB, title string, due, at time.Time) error {
+	if _, err := db.Exec(`INSERT INTO task_log (title, due_at, status, completed_at) VALUES (?, ?, 'done', ?)`,
+		title, due.Unix(), at.Unix()); err != nil {
+		return fmt.Errorf("insert done: %w", err)
+	}
+	return nil
+}
+
+// IsDone melaporkan apakah kemunculan tugas ini sudah dicatat selesai.
+func IsDone(db *sql.DB, title string, due time.Time) (bool, error) {
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM task_log WHERE title = ? AND due_at = ? AND status = 'done'`,
+		title, due.Unix()).Scan(&n); err != nil {
+		return false, fmt.Errorf("cek done: %w", err)
+	}
+	return n > 0, nil
+}

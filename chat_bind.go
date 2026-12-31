@@ -31,6 +31,8 @@ func (a *App) Talk(text string) (TalkView, error) {
 	if len([]rune(text)) > maxTalkLength {
 		return TalkView{}, fmt.Errorf("pesan maksimal %d karakter", maxTalkLength)
 	}
+	a.talkMu.Lock()
+	defer a.talkMu.Unlock()
 	nags.ackAll()
 
 	a.mu.Lock()
@@ -119,7 +121,7 @@ func pendingDescription() string {
 		return fmt.Sprintf("a confirmation is waiting: %s. Reply to it with confirm or deny.", p.desc)
 	}
 	if _, task := pending.get(); task != "" {
-		return fmt.Sprintf("Capri asked why the user missed %q. The user's next message may be the reason (use missed with reason).", task)
+		return fmt.Sprintf("Capri asked why the user missed %q. The user's next message may be the reason (use missed with reason). If they say they actually finished it, use done.", task)
 	}
 	return ""
 }
@@ -176,6 +178,13 @@ func (a *App) dispatch(res llm.TalkResult, cands []candidate) TalkView {
 			return view
 		}
 		view, err := a.handleMissed(res, cands)
+		if err != nil {
+			return a.manageError(err)
+		}
+		return view
+
+	case llm.IntentDone:
+		view, err := a.handleDone(res, cands)
 		if err != nil {
 			return a.manageError(err)
 		}

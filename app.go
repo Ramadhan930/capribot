@@ -10,12 +10,15 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"capri-test/internal/calendar"
 	"capri-test/internal/llm"
 	"capri-test/internal/memory"
 	"capri-test/internal/persona"
 	"capri-test/internal/stt"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 const (
@@ -34,7 +37,10 @@ type App struct {
 	mic   *stt.Client
 	mood  persona.State
 
-	recMu sync.Mutex
+	recMu  sync.Mutex
+	talkMu sync.Mutex // UI dan Telegram diproses bergiliran
+
+	emit func(event string, data map[string]string) // nil di test
 }
 
 // ReasonResult adalah hasil yang dikirim kembali ke UI.
@@ -51,6 +57,7 @@ func NewApp() *App {
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	a.emit = func(event string, data map[string]string) { runtime.EventsEmit(ctx, event, data) }
 
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -74,14 +81,14 @@ func (a *App) startup(ctx context.Context) {
 	if model == "" {
 		model = defaultModel
 	}
+	// Tanpa kunci Groq, pengingat dan perintah dasar (mode offline) tetap jalan.
 	client, err := llm.NewClient(apiKey, model)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "capri: llm:", err)
-		db.Close()
-		return
+		client = nil
+	} else {
+		client.SetQuotaFile(filepath.Join(dir, "groq_quota.json"))
 	}
-
-	client.SetQuotaFile(filepath.Join(dir, "groq_quota.json"))
 
 	mic, err := stt.NewClient(apiKey)
 	if err != nil {
@@ -142,7 +149,15 @@ func (a *App) tickLoop(ctx context.Context) {
 	}
 }
 
+// emitMood memberi tahu UI mood terbaru. Jangan dipanggil saat a.mu ditahan.
+func (a *App) emitMood() {
+	if a.emit != nil {
+		a.emit("mood", map[string]string{"mood": a.GetMood()})
+	}
+}
+
 func (a *App) applyTick(now time.Time) {
+	defer a.emitMood() // dijalankan setelah Unlock
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.db == nil {
@@ -201,6 +216,8 @@ func (a *App) RecordAndTranscribe(seconds int) (string, error) {
 	return mic.Transcribe(ctx, path)
 }
 
+var errJudge = errors.New("penilaian gagal")
+
 // SubmitReason menilai alasan user. eventKey berisi kunci pertanyaan dari pengingat,
 // atau kosong jika user mengetik tugas sendiri.
 func (a *App) SubmitReason(eventKey, task, reason, lang string) (ReasonResult, error) {
@@ -209,7 +226,7 @@ func (a *App) SubmitReason(eventKey, task, reason, lang string) (ReasonResult, e
 	if task == "" || reason == "" {
 		return ReasonResult{}, errors.New("tugas dan alasan tidak boleh kosong")
 	}
-	if len(task) > 200 || len(reason) > 500 {
+	if utf8.RuneCountInString(task) > maxTitleLen || utf8.RuneCountInString(reason) > maxTalkLength {
 		return ReasonResult{}, errors.New("tugas maksimal 200 karakter dan alasan maksimal 500 karakter")
 	}
 
@@ -238,8 +255,10 @@ func (a *App) SubmitReason(eventKey, task, reason, lang string) (ReasonResult, e
 	})
 	if err != nil {
 		// Kesalahan sistem tidak dihitung sebagai pelanggaran user.
-		return ReasonResult{}, fmt.Errorf("penilaian gagal: %w", err)
+		return ReasonResult{}, fmt.Errorf("%w: %w", errJudge, err)
 	}
+
+	defer a.emitMood() // didaftarkan sebelum Lock, jadi jalan setelah Unlock
 
 	// Tahap 2: tulis hasil di bawah kunci, memakai status yang terbaru.
 	// Status bisa berubah selama menunggu Groq (misalnya sudah expired atau sudah dijawab).

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -89,6 +90,11 @@ func (a *App) expireQuestions(now time.Time) {
 	}
 	a.mu.Unlock()
 
+	if len(expired) > 0 {
+		a.emitMood()
+		defer a.askPending(now) // setelah yang kedaluwarsa dibuang, tanyakan antrean berikutnya
+	}
+
 	for _, e := range expired {
 		pending.clearKey(calendar.Key(e))
 		nags.remove(calendar.Key(e))
@@ -101,9 +107,10 @@ func (a *App) expireQuestions(now time.Time) {
 
 func (a *App) pollCalendar(ctx context.Context) {
 	now := time.Now()
-	events := a.localEvents(now)
+	events, localOK := a.localEvents(now)
 
 	gEvents, err := a.googleEvents(ctx, now)
+	googleOK := err == nil
 	switch {
 	case err == nil:
 		authLost.Store(false)
@@ -120,6 +127,19 @@ func (a *App) pollCalendar(ctx context.Context) {
 		fmt.Fprintln(os.Stderr, "capri: poll google:", err)
 	}
 
+	// Buang pengingat untuk jadwal yang sudah dihapus atau digeser, hanya dari sumber yang berhasil dibaca.
+	for _, key := range reminders.Reconcile(events, now, func(id string) bool {
+		if strings.HasPrefix(id, "local-") {
+			return localOK
+		}
+		return googleOK
+	}) {
+		nags.remove(key)
+		pending.clearKey(key)
+	}
+
+	a.restoreDone(events, now)
+
 	for _, e := range reminders.Due(events, now, calendar.DefaultLeadTime) {
 		start := e.Start.Format("15:04")
 		nags.put(calendar.Key(e), e.Title, start, nagReminder, now)
@@ -129,32 +149,69 @@ func (a *App) pollCalendar(ctx context.Context) {
 		})
 	}
 
-	for _, e := range reminders.Missed(now) {
+	_, asking := pending.get()
+	missed := reminders.Missed(now)
+	for _, e := range missed {
 		pending.set(calendar.Key(e), e.Title)
-		start := e.Start.Format("15:04")
-		nags.put(calendar.Key(e), e.Title, start, nagReason, now)
-		runtime.EventsEmit(a.ctx, "missed", map[string]string{
-			"key":   calendar.Key(e),
-			"title": e.Title,
-			"start": start,
-		})
+	}
+	if asking == "" && len(missed) > 0 {
+		a.askPending(now)
 	}
 
 	a.maybeCheckin(events, now)
 }
 
-// localEvents mengambil jadwal yang dibuat lewat chat. Tidak butuh Google Calendar.
-func (a *App) localEvents(now time.Time) []calendar.Event {
+// restoreDone mencegah tugas yang sudah selesai diingatkan lagi setelah aplikasi dibuka ulang.
+func (a *App) restoreDone(events []calendar.Event, now time.Time) {
 	a.mu.Lock()
 	db := a.db
 	a.mu.Unlock()
 	if db == nil {
-		return nil
+		return
+	}
+	for _, e := range events {
+		done, err := memory.IsDone(db, e.Title, e.Start)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "capri: cek selesai:", err)
+			return
+		}
+		if done {
+			reminders.MarkDone(e, now)
+		}
+	}
+}
+
+// askPending menampilkan pertanyaan untuk tugas terdepan di antrean, satu per satu.
+func (a *App) askPending(now time.Time) {
+	key, task := pending.get()
+	if key == "" {
+		return
+	}
+	start := ""
+	if _, at, found := strings.Cut(key, "|"); found {
+		if t, err := time.Parse(time.RFC3339, at); err == nil {
+			start = t.Local().Format("15:04")
+		}
+	}
+	nags.put(key, task, start, nagReason, now)
+	if a.emit != nil {
+		a.emit("missed", map[string]string{"key": key, "title": task, "start": start})
+	}
+}
+
+// localEvents mengambil jadwal yang dibuat lewat chat. Tidak butuh Google Calendar.
+// ok false berarti database tidak terbaca.
+func (a *App) localEvents(now time.Time) ([]calendar.Event, bool) {
+	a.mu.Lock()
+	db := a.db
+	a.mu.Unlock()
+	if db == nil {
+		return nil, false
 	}
 	items, err := memory.UpcomingSchedule(db, now, now.Add(pollLookahead))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "capri: jadwal lokal:", err)
-		return nil
+		return nil, false
 	}
 	out := make([]calendar.Event, 0, len(items))
 	for _, it := range items {
@@ -165,7 +222,7 @@ func (a *App) localEvents(now time.Time) []calendar.Event {
 			End:   it.End,
 		})
 	}
-	return out
+	return out, true
 }
 
 // googleEvents mengambil event Google Calendar. Mengembalikan errNotConnected jika belum terhubung.

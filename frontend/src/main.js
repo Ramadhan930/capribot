@@ -65,6 +65,12 @@ EventsOn('checkin', (c) => {
   reply(c.message, 12000)
 })
 
+// Pengingat ulang dari Go. Tidak dicatat ke riwayat agar tidak memenuhi konteks model.
+EventsOn('nag', (n) => {
+  setExpression('annoyed', 3000)
+  say(n.message, awaitingReason ? 0 : 10000)
+})
+
 EventsOn('auth_lost', (x) => {
   reply(x.message, 15000)
   glitch(800)
@@ -103,13 +109,13 @@ micBtn.addEventListener('click', async () => {
   try {
     const text = await RecordAndTranscribe(5)
     input.value = input.value ? input.value + ' ' + text : text
+    say('', 1)
   } catch (err) {
     say(errText(err), 6000)
     glitch(600)
   } finally {
     micBtn.classList.remove('listening')
     micBtn.disabled = false
-    say('', 1)
   }
 })
 

@@ -16,39 +16,73 @@ const (
 	replyLang   = "auto" // balasan penilaian alasan mengikuti bahasa user
 )
 
-// pendingState menyimpan tugas yang sedang menunggu alasan dari user.
-// Dipakai bersama oleh pengingat (pollLoop) dan chat (Talk), jadi punya mutex sendiri.
-type pendingState struct {
-	mu   sync.Mutex
-	key  string // kunci event kalender atau jadwal; kosong jika tugas berasal dari chat
+// pendingTask adalah satu tugas yang menunggu alasan dari user.
+type pendingTask struct {
+	key  string // kunci event; kosong jika tugas berasal dari chat
 	task string
+}
+
+// pendingState adalah antrean tugas yang menunggu alasan. Yang paling depan sedang ditanyakan.
+// Dipakai bersama oleh pollLoop dan Talk, jadi punya mutex sendiri.
+type pendingState struct {
+	mu    sync.Mutex
+	queue []pendingTask
 }
 
 var pending pendingState
 
+// set menambah tugas. Tugas dari chat (key kosong) langsung ditanyakan; tugas dari
+// pengingat antre di belakang. task kosong mengosongkan antrean.
 func (p *pendingState) set(key, task string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.key, p.task = key, task
+	if task == "" {
+		p.queue = nil
+		return
+	}
+	p.removeLocked(func(t pendingTask) bool { return t.key == key })
+	if key == "" {
+		p.queue = append([]pendingTask{{key, task}}, p.queue...)
+		return
+	}
+	p.queue = append(p.queue, pendingTask{key, task})
 }
 
 func (p *pendingState) get() (string, string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.key, p.task
+	if len(p.queue) == 0 {
+		return "", ""
+	}
+	return p.queue[0].key, p.queue[0].task
 }
 
 func (p *pendingState) clear() {
 	p.set("", "")
 }
 
-// clearKey dipanggil saat pengingat kedaluwarsa, supaya chat tidak lagi menunggu alasannya.
+// done membuang satu tugas yang sudah dijawab.
+func (p *pendingState) done(key, task string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.removeLocked(func(t pendingTask) bool { return t.key == key && t.task == task })
+}
+
+// clearKey dipanggil saat pengingat kedaluwarsa atau jadwalnya berubah.
 func (p *pendingState) clearKey(key string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.key == key {
-		p.key, p.task = "", ""
+	p.removeLocked(func(t pendingTask) bool { return t.key == key })
+}
+
+func (p *pendingState) removeLocked(match func(pendingTask) bool) {
+	kept := p.queue[:0]
+	for _, t := range p.queue {
+		if !match(t) {
+			kept = append(kept, t)
+		}
 	}
+	p.queue = kept
 }
 
 // exprByMood memetakan mood dari model ke nama ekspresi sprite.
@@ -91,11 +125,11 @@ func (a *App) answerPending(reason string) (TalkView, error) {
 	r, err := a.SubmitReason(key, task, reason, replyLang)
 	if err != nil {
 		if strings.Contains(err.Error(), "sudah dijawab") {
-			pending.clear()
+			pending.done(key, task)
 		}
 		return TalkView{}, err
 	}
-	pending.clear()
+	pending.done(key, task)
 
 	expr := "annoyed"
 	switch {
@@ -104,13 +138,18 @@ func (a *App) answerPending(reason string) (TalkView, error) {
 	case r.Mood == "marah":
 		expr = "angry"
 	}
-	return TalkView{
+	view := TalkView{
 		Reply:      tidyReply(r.Response),
 		Expression: expr,
 		Intent:     llm.IntentMissed,
 		Action:     outcomeAction(r.Valid),
 		Mood:       r.Mood,
-	}, nil
+	}
+	if _, next := pending.get(); next != "" {
+		view.Reply += fmt.Sprintf(" You also missed %q. Why?", next)
+		view.AwaitingReason = true
+	}
+	return view, nil
 }
 
 // handleMissed mencatat tugas terlewat. Kalau nama tugas tidak jelas, Capri bertanya dulu.

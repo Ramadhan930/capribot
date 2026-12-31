@@ -48,6 +48,9 @@ func (t *Tracker) Due(events []Event, now time.Time, lead time.Duration) []Event
 	t.prune(now)
 	var out []Event
 	for _, e := range Upcoming(events, now, lead) {
+		if e.AllDay {
+			continue // ulang tahun atau libur bukan tugas yang bisa terlewat
+		}
 		k := Key(e)
 		if _, seen := t.notified[k]; seen {
 			continue
@@ -121,6 +124,59 @@ func (t *Tracker) Expire(now time.Time, timeout time.Duration) []Event {
 		}
 	}
 	return out
+}
+
+// Forget menghapus semua catatan satu kemunculan event, dipakai saat dihapus atau digeser.
+func (t *Tracker) Forget(key string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.forgetLocked(key)
+}
+
+func (t *Tracker) forgetLocked(key string) {
+	delete(t.notified, key)
+	delete(t.asked, key)
+	delete(t.resolved, key)
+}
+
+// Reconcile melupakan event yang belum selesai tetapi sudah tidak ada di data terbaru.
+// covers menyatakan apakah sumber event tersebut berhasil dibaca.
+func (t *Tracker) Reconcile(current []Event, now time.Time, covers func(id string) bool) []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	live := make(map[string]bool, len(current))
+	for _, e := range current {
+		live[Key(e)] = true
+	}
+	var gone []string
+	for k, e := range t.notified {
+		if !live[k] && now.Before(e.End) && covers(e.ID) {
+			t.forgetLocked(k)
+			gone = append(gone, k)
+		}
+	}
+	return gone
+}
+
+// Tracked mengembalikan event yang sudah diingatkan dan belum dijawab.
+func (t *Tracker) Tracked() []Event {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var out []Event
+	for k, e := range t.notified {
+		if t.resolved[k] != StatusAnswered {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// MarkDone menandai event selesai, jadi tidak diingatkan dan tidak ditanyakan lagi.
+func (t *Tracker) MarkDone(e Event, now time.Time) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	k := Key(e)
+	t.notified[k], t.asked[k], t.resolved[k] = e, now, StatusAnswered
 }
 
 // prune membuang catatan yang sudah selesai dan sudah terjawab atau kedaluwarsa.

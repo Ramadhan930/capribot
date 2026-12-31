@@ -273,8 +273,15 @@ func offlineRoute(text string, cands []candidate) llm.TalkResult {
 		}
 	}
 
-	if res, ok := offlineAway(low, now); ok {
+	if res, ok := offlineDone(low); ok {
 		return res
+	}
+
+	// Kalimat perintah jadwal ("tambah pergi ke dokter") bukan mode keluar.
+	if !containsWord(low, offlineCancelWords) && !containsWord(low, offlineMoveWords) && !containsWord(low, offlineAddWords) {
+		if res, ok := offlineAway(low, now); ok {
+			return res
+		}
 	}
 
 	switch {
@@ -289,7 +296,24 @@ func offlineRoute(text string, cands []candidate) llm.TalkResult {
 	}
 	return llm.TalkResult{
 		Intent: llm.IntentChat,
-		Reply:  "I'm out of AI requests for today, so I can only add, move, cancel, or list your events. Try: 'add meeting tomorrow 9am' or 'what's on tomorrow'.",
+		Reply:  "I can't use the AI right now, so I can only add, move, cancel, or list your events. Try: 'add meeting tomorrow 9am' or 'what's on tomorrow'.",
 		Mood:   "neutral",
 	}
+}
+
+var (
+	offlineDoneWords = []string{"sudah selesai", "udah selesai", "dah selesai", "sudah beres", "udah beres", "finished", "i'm done", "im done", "is done"}
+	offlineNotDone   = []string{"belum", "not", "tidak", "nggak", "enggak", "kalau", "when", "if"}
+)
+
+// offlineDone mengenali laporan selesai tanpa model. Kalimat tanya atau sangkalan dilewati.
+func offlineDone(low string) (llm.TalkResult, bool) {
+	if !containsWord(low, offlineDoneWords) || containsWord(low, offlineNotDone) || strings.HasSuffix(strings.TrimSpace(low), "?") {
+		return llm.TalkResult{}, false
+	}
+	task := cleanTitle(removeWords(low, append([]string{"sudah", "udah"}, offlineDoneWords...)))
+	if task == "Untitled" {
+		task = ""
+	}
+	return llm.TalkResult{Intent: llm.IntentDone, Task: task, Mood: "happy"}, true
 }

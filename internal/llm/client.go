@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 )
@@ -77,11 +78,12 @@ type chatMessage struct {
 }
 
 type chatRequest struct {
-	Model          string        `json:"model"`
-	Messages       []chatMessage `json:"messages"`
-	Temperature    float64       `json:"temperature"`
-	MaxTokens      int           `json:"max_tokens"`
-	ResponseFormat struct {
+	Model           string        `json:"model"`
+	Messages        []chatMessage `json:"messages"`
+	Temperature     float64       `json:"temperature"`
+	MaxTokens       int           `json:"max_tokens"`
+	ReasoningEffort string        `json:"reasoning_effort,omitempty"`
+	ResponseFormat  struct {
 		Type string `json:"type"`
 	} `json:"response_format"`
 }
@@ -127,6 +129,14 @@ func (c *Client) reserve(ctx context.Context, pool string) error {
 	}
 }
 
+// reasoningEffort menekan token dan latensi pada model gpt-oss; model lain tidak diberi parameter ini.
+func reasoningEffort(model string) string {
+	if strings.Contains(model, "gpt-oss") {
+		return "low"
+	}
+	return ""
+}
+
 // chatJSON mengirim satu pesan system dan user untuk penilaian alasan (pool judge).
 func (c *Client) chatJSON(ctx context.Context, system, user string) (string, error) {
 	if err := c.reserve(ctx, PoolJudge); err != nil {
@@ -141,6 +151,8 @@ func (c *Client) chatJSON(ctx context.Context, system, user string) (string, err
 		},
 		Temperature: 0.4,
 		MaxTokens:   1200,
+
+		ReasoningEffort: reasoningEffort(c.model),
 	}
 	reqBody.ResponseFormat.Type = "json_object"
 

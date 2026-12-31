@@ -23,6 +23,7 @@ const (
 	IntentReason   = "reason"
 	IntentAwayOn  = "away_on"
 	IntentAwayOff = "away_off"
+	IntentDone    = "done"
 )
 
 var talkMoods = map[string]bool{
@@ -49,6 +50,7 @@ Pick exactly one action:
 - "away_on": the user says they are going out or leaving, optionally until a time. start = RFC3339 local time when they expect to be back, or "" if no time was given.
 - "away_off": the user says they are back or home.
 - "reason": the user is answering the PENDING question about why they missed a task. reason = their answer. Only valid when a reason question is PENDING.
+- "done": the user says they finished or completed a task or event. task = its name from the list or the PENDING question, or "" if they did not name it. Not for plans, questions, or unfinished work. reply may be empty.
 - "apology": the user apologizes to you for their behaviour.
 - "confirm": the user agrees to the PENDING confirmation. Only valid when a confirmation is PENDING.
 - "deny": the user declines the PENDING confirmation. Only valid when a confirmation is PENDING.
@@ -177,7 +179,7 @@ func parseUnderstanding(raw string, events int) (TalkResult, error) {
 	r.Intent = strings.ToLower(strings.TrimSpace(r.Intent))
 	switch r.Intent {
 	case IntentChat, IntentQuery, IntentCreate, IntentMove, IntentCancel,
-		IntentMissed, IntentApology, IntentConfirm, IntentDeny, IntentReason, IntentAwayOn, IntentAwayOff:
+		IntentMissed, IntentApology, IntentConfirm, IntentDeny, IntentReason, IntentAwayOn, IntentAwayOff, IntentDone:
 	default:
 		r.Intent = IntentChat
 	}

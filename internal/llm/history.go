@@ -21,6 +21,8 @@ func (c *Client) chatJSONMessages(ctx context.Context, msgs []chatMessage) (stri
 		Messages:    msgs,
 		Temperature: 0.7,
 		MaxTokens:   1200,
+
+		ReasoningEffort: reasoningEffort(c.model),
 	}
 	reqBody.ResponseFormat.Type = "json_object"
 
