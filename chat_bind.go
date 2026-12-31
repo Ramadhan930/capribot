@@ -54,6 +54,9 @@ func (a *App) Talk(text string) (TalkView, error) {
 	}
 
 	view := a.dispatch(res, cands)
+	if res.Tone == "rude" {
+		a.applyRude(time.Now())
+	}
 	a.finishTalk(text, view)
 	return view, nil
 }
